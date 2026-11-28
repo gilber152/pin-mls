@@ -122,7 +122,14 @@ function formatPushErrorReason(err: unknown): string {
 
   if (/push service error|registration failed/i.test(msg)) {
     if (isBrave) {
-      return 'Push bloqueado por Brave: activa «Usar servicios de Google para mensajería push» en Ajustes → Privacidad y seguridad.';
+      const ua = navigator.userAgent || '';
+      if (/Android/i.test(ua)) {
+        return 'Brave en Android bloquea las notificaciones Push con app cerrada. Abre e instala PIN-MLS desde Google Chrome para activarlas.';
+      }
+      if (/iPad|iPhone|iPod/i.test(ua)) {
+        return 'Brave en iOS bloquea las notificaciones Push. Abre PIN-MLS en Safari y agrégala a la pantalla de inicio.';
+      }
+      return 'Push bloqueado por Brave: activa «Usar servicios de Google para mensajería push» en brave://settings/privacy y reinicia.';
     }
     return 'El servicio Push del navegador rechazó el registro temporalmente. Recarga la app e intenta activar de nuevo.';
   }
