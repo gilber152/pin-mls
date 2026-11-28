@@ -19,6 +19,19 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return output;
 }
 
+function appServerKeysMatch(
+  existingKey: ArrayBuffer | null | undefined,
+  expectedKey: Uint8Array,
+): boolean {
+  if (!existingKey) return true;
+  const current = new Uint8Array(existingKey);
+  if (current.length !== expectedKey.length) return false;
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] !== expectedKey[i]) return false;
+  }
+  return true;
+}
+
 export function registerAppServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return Promise.resolve(null);
@@ -31,11 +44,6 @@ export function registerAppServiceWorker(): Promise<ServiceWorkerRegistration | 
       if (!data) return;
 
       if (data.type === 'PIN_PUSH_WAKE') {
-        const isAwakeAndOnline = typeof navigator !== 'undefined' && navigator.onLine !== false;
-        const port = ev.ports?.[0];
-        if (port) {
-          port.postMessage({ handledByPage: isAwakeAndOnline });
-        }
         window.dispatchEvent(new CustomEvent('pin:sw-wake-sync'));
       } else if (data.type === 'PIN_OPEN_GROUP') {
         window.dispatchEvent(
@@ -85,7 +93,15 @@ export async function ensureWebPushSubscribed(
   }
 
   const reg = await registerAppServiceWorker();
-  if (!reg || !('pushManager' in reg)) {
+  if (!reg) {
+    return {
+      subscribed: false,
+      reason: 'No se pudo activar el Service Worker de notificaciones.',
+    };
+  }
+
+  const activeReg = await navigator.serviceWorker.ready.catch(() => reg);
+  if (!('pushManager' in activeReg)) {
     return {
       subscribed: false,
       reason: 'Notificaciones locales activas (en iPhone instala la app en pantalla de inicio para Push).',
@@ -101,15 +117,23 @@ export async function ensureWebPushSubscribed(
     if (!keyData.enabled || !keyData.publicKey) {
       return {
         subscribed: false,
-        reason: 'Notificaciones en segundo plano activas (falta configurar VAPID en Render para app cerrada).',
+        reason: 'Falta configurar VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY en Render (pin-mls-api).',
       };
     }
 
-    let sub = await reg.pushManager.getSubscription();
+    const expectedKey = urlBase64ToUint8Array(keyData.publicKey);
+    let sub = await activeReg.pushManager.getSubscription();
+
+    // Si la suscripción anterior usa otra clave VAPID, renovarla
+    if (sub && !appServerKeysMatch(sub.options?.applicationServerKey, expectedKey)) {
+      await sub.unsubscribe().catch(() => undefined);
+      sub = null;
+    }
+
     if (!sub) {
-      sub = await reg.pushManager.subscribe({
+      sub = await activeReg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+        applicationServerKey: expectedKey,
       });
     }
 

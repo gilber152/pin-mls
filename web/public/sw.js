@@ -6,29 +6,6 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-function pingClient(client, payload, timeoutMs = 750) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (val) => {
-      if (settled) return;
-      settled = true;
-      resolve(val);
-    };
-    const timer = setTimeout(() => done(null), timeoutMs);
-    try {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = (ev) => {
-        clearTimeout(timer);
-        done(ev.data || null);
-      };
-      client.postMessage(payload, [channel.port2]);
-    } catch {
-      clearTimeout(timer);
-      done(null);
-    }
-  });
-}
-
 self.addEventListener('push', (event) => {
   let data = { kind: 'message', groupIdB64: '' };
   if (event.data) {
@@ -46,25 +23,22 @@ self.addEventListener('push', (event) => {
     (async () => {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
-      // Si el usuario está mirando la ventana activamente, no molestar con notificación del SO
-      if (clients.some((c) => c.visibilityState === 'visible' && c.focused)) {
-        return;
+      // Notificar a las pestañas vivas para sincronizar sin bloquear la notificación del SO
+      for (const client of clients) {
+        try {
+          client.postMessage({
+            type: 'PIN_PUSH_WAKE',
+            kind: data.kind,
+            groupIdB64: data.groupIdB64 || '',
+          });
+        } catch {
+          // Ignorado
+        }
       }
 
-      // Si hay una pestaña abierta en segundo plano (ej. PC), verificar si está despierta para que muestre alias+preview
-      if (clients.length > 0 && data.kind === 'message') {
-        const responses = await Promise.all(
-          clients.map((c) =>
-            pingClient(c, {
-              type: 'PIN_PUSH_WAKE',
-              kind: data.kind,
-              groupIdB64: data.groupIdB64 || '',
-            }),
-          ),
-        );
-        if (responses.some((r) => r && r.handledByPage === true)) {
-          return;
-        }
+      // Solo omitir la notificación del SO si el usuario está mirando activamente la app
+      if (clients.some((c) => c.visibilityState === 'visible' && c.focused)) {
+        return;
       }
 
       const isInvite = data.kind === 'invite';
@@ -77,6 +51,10 @@ self.addEventListener('push', (event) => {
         : data.groupIdB64
           ? `pin-mls-msg-${data.groupIdB64}`
           : 'pin-mls-msg';
+      const targetUrl =
+        !isInvite && data.groupIdB64
+          ? `/?openGroup=${encodeURIComponent(data.groupIdB64)}`
+          : '/';
 
       await self.registration.showNotification(title, {
         body,
@@ -84,8 +62,9 @@ self.addEventListener('push', (event) => {
         badge: '/badge-72.png',
         tag,
         renotify: true,
+        vibrate: [200, 100, 200],
         data: {
-          url: '/',
+          url: targetUrl,
           groupIdB64: data.groupIdB64 || '',
           kind: data.kind,
         },
@@ -106,7 +85,9 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clients) {
         if ('focus' in client) {
           await client.focus();
-          client.postMessage({ type: 'PIN_OPEN_GROUP', groupIdB64 });
+          if (groupIdB64) {
+            client.postMessage({ type: 'PIN_OPEN_GROUP', groupIdB64 });
+          }
           return;
         }
       }

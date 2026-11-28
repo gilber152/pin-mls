@@ -11,6 +11,7 @@ import {
   verifyKeyPackageGrantSignature,
 } from '../../infra/keyPackageGrant.js';
 import { enqueueDelayedPush } from '../../infra/push/queue.js';
+import { notifyDeviceWebPush } from '../../infra/push/webPushService.js';
 import { deviceChannel, presenceKey } from '../ws/presence.js';
 
 const PIN_CROCKFORD_RE = /^[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -48,6 +49,7 @@ async function notifyPinDevices(pin: string, wsFrame: Record<string, unknown>, p
     } else {
       await enqueueDelayedPush({ deviceId: row.device_id, kind: pushKind }, 1000);
     }
+    void notifyDeviceWebPush(row.device_id, pushKind === 'invite' ? 'invite' : 'message');
   }
 }
 

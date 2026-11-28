@@ -1709,6 +1709,17 @@ async function bootstrap(): Promise<void> {
 
   vault = loaded;
   await hydrateOutboxState();
+  try {
+    const urlObj = new URL(window.location.href);
+    const openGroupParam = urlObj.searchParams.get('openGroup');
+    if (openGroupParam && vault.groups[openGroupParam]) {
+      activeGroupIdB64 = openGroupParam;
+      urlObj.searchParams.delete('openGroup');
+      window.history.replaceState({}, '', urlObj.pathname + urlObj.search + urlObj.hash);
+    }
+  } catch {
+    // Ignorado
+  }
   showChatView();
 
   // Migración limpia si existía una bóveda del Bloque 2A sin estado OpenMLS
