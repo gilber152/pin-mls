@@ -3297,3 +3297,46 @@ button[aria-label*="audio" i] {
   cursor: wait !important;
 }
 /* === PIN_NOTIF_BELL_TOGGLE_STYLE_END === */
+/* === PIN_MNEMONIC_WHITE_READABLE_START === */
+#mnemonic-banner,
+.mnemonic-banner {
+  background: #0f172a !important;
+  border: 1px solid #f59e0b !important;
+  border-bottom: 2px solid #f59e0b !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+#mnemonic-banner strong,
+.mnemonic-banner strong {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-size: 0.92rem !important;
+  display: block;
+}
+
+#mnemonic-banner code,
+#mnemonic-words-text {
+  background: #020617 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  border: 1px solid #334155 !important;
+  font-size: 1rem !important;
+  font-weight: 700 !important;
+  line-height: 1.65 !important;
+  letter-spacing: 0.02em !important;
+  word-spacing: 0.35em !important;
+  padding: 10px 12px !important;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  opacity: 1 !important;
+}
+
+#mnemonic-banner #btn-dismiss-mnemonic {
+  background: #2563eb !important;
+  border: 1px solid #3b82f6 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-weight: 700 !important;
+}
+/* === PIN_MNEMONIC_WHITE_READABLE_END === */
