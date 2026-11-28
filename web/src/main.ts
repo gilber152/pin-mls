@@ -2507,7 +2507,7 @@ document.addEventListener(
     const target = ev.target instanceof HTMLElement ? ev.target : null;
     if (vault && target?.closest('#btn-logout-session, #btn-wipe-vault')) {
       pinWebPushSyncedThisSession = false;
-      void unsubscribeWebPush(api, vault);
+      void unsubscribeWebPush(api, vault, true);
     }
   },
   true,
