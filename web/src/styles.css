@@ -3287,3 +3287,13 @@ button[aria-label*="audio" i] {
   border-color: #64748b !important;
 }
 /* === PIN_OFFLINE_LITE_STYLE_END === */
+/* === PIN_NOTIF_BELL_TOGGLE_STYLE_START === */
+#pin-btn-toggle-notif.pin-notif-muted {
+  opacity: 0.72;
+}
+
+#pin-btn-toggle-notif[data-busy="1"] {
+  opacity: 0.6;
+  cursor: wait !important;
+}
+/* === PIN_NOTIF_BELL_TOGGLE_STYLE_END === */

@@ -2537,6 +2537,7 @@ class SoundAndNotificationController {
       if (
         btn.id === 'pin-btn-edit-alias' ||
         btn.id === 'btn-search-saved-contacts' ||
+        btn.id === 'pin-btn-toggle-notif' ||
         btn.id === 'btn-toggle-lite-mode' ||
         Boolean(btn.closest('.pin-pending-actions')) ||
         btn.id === 'btn-install-pwa' ||

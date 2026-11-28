@@ -230,23 +230,58 @@ export async function initStep1Enhancements(options?: {
     if (prefs.soundEnabled) playSoftTone(true);
   });
 
-  notifBtn.addEventListener('click', async () => {
-    const needsGrant = 'Notification' in window && Notification.permission !== 'granted';
-    const nextEnabled = needsGrant ? true : !prefs.notificationsEnabled;
-    if (nextEnabled && 'Notification' in window && Notification.permission === 'default') {
-      try {
-        await Notification.requestPermission();
-      } catch {
-        // Ignorar
+  const renderNotifBtn = (enabled: boolean, busy = false): void => {
+    notifBtn.dataset.busy = busy ? '1' : '0';
+    notifBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    notifBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    notifBtn.classList.toggle('pin-notif-active', enabled && !busy);
+    notifBtn.classList.toggle('pin-notif-muted', !enabled && !busy);
+    notifBtn.textContent = busy ? '⏳' : enabled ? '🔔' : '🔕';
+    notifBtn.title = busy
+      ? 'Actualizando notificaciones…'
+      : enabled
+        ? 'Notificaciones activadas (toca para desactivar)'
+        : 'Notificaciones desactivadas (toca para activar)';
+  };
+
+  const getInitialNotifEnabled = (): boolean => {
+    try {
+      const saved = window.localStorage.getItem('pin_mls_notif_enabled_v1');
+      if (saved === '0') return false;
+      if (saved === '1') {
+        return !('Notification' in window) || Notification.permission === 'granted';
       }
+    } catch {
+      // Ignorado
     }
-    const granted = !('Notification' in window) || Notification.permission === 'granted';
-    prefs = { ...prefs, notificationsEnabled: nextEnabled && granted };
-    notifBtn.textContent = prefs.notificationsEnabled ? '🔔' : '🔕';
-    await saveUiPreferences(prefs);
+    if ('Notification' in window && Notification.permission !== 'granted') {
+      return false;
+    }
+    return Boolean(prefs.notificationsEnabled);
+  };
+
+  prefs = { ...prefs, notificationsEnabled: getInitialNotifEnabled() };
+  renderNotifBtn(prefs.notificationsEnabled, false);
+
+  window.addEventListener('pin:notif-state', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ enabled?: boolean; busy?: boolean }>).detail ?? {};
+    if (typeof detail.enabled === 'boolean') {
+      prefs = { ...prefs, notificationsEnabled: detail.enabled };
+      void saveUiPreferences(prefs);
+    }
+    renderNotifBtn(prefs.notificationsEnabled, Boolean(detail.busy));
+  });
+
+  notifBtn.addEventListener('click', () => {
+    if (notifBtn.dataset.busy === '1') return;
+    const permGranted = !('Notification' in window) || Notification.permission === 'granted';
+    const currentlyActive = Boolean(prefs.notificationsEnabled) && permGranted;
+    const desiredEnabled = !currentlyActive;
+
+    renderNotifBtn(prefs.notificationsEnabled, true);
     window.dispatchEvent(
       new CustomEvent('pin:notif-toggle', {
-        detail: { enabled: prefs.notificationsEnabled },
+        detail: { enabled: desiredEnabled },
       }),
     );
   });

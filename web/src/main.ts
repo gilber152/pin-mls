@@ -2226,22 +2226,65 @@ window.addEventListener('pin:aliases-updated', (ev: Event) => {
 /* === PIN_E2EE_ALIAS_SYNC_END === */
 
 /* === PIN_WEBPUSH_CLIENT_START === */
+const PIN_NOTIF_PREF_KEY = 'pin_mls_notif_enabled_v1';
 let pinWebPushSyncedThisSession = false;
+let pinNotifToggleBusy = false;
+let pinNotifBlockedModalOpened = false;
+
+function isUserNotifOptedOut(): boolean {
+  try {
+    return window.localStorage.getItem(PIN_NOTIF_PREF_KEY) === '0';
+  } catch {
+    return false;
+  }
+}
+
+function saveUserNotifPref(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(PIN_NOTIF_PREF_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignorado
+  }
+}
+
+function emitNotifUiState(enabled: boolean, busy = false): void {
+  window.dispatchEvent(
+    new CustomEvent('pin:notif-state', {
+      detail: { enabled, busy },
+    }),
+  );
+}
 
 void registerAppServiceWorker();
+
+// Sincronizar estado inicial del controlador local con la preferencia guardada
+if (isUserNotifOptedOut()) {
+  waAlerts.setPreferences({ desktopNotifEnabled: false });
+}
 
 async function ensureWebPushAutoSync(): Promise<void> {
   if (!vault || pinWebPushSyncedThisSession) return;
   if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (Notification.permission !== 'granted') return;
+  if (isUserNotifOptedOut()) {
+    waAlerts.setPreferences({ desktopNotifEnabled: false });
+    emitNotifUiState(false, false);
+    return;
+  }
+  if (Notification.permission !== 'granted') {
+    emitNotifUiState(false, false);
+    return;
+  }
   pinWebPushSyncedThisSession = true;
   const res = await ensureWebPushSubscribed(api, vault, false);
-  if (!res.subscribed) {
+  if (res.subscribed) {
+    saveUserNotifPref(true);
+    waAlerts.setPreferences({ desktopNotifEnabled: true });
+    emitNotifUiState(true, false);
+  } else {
     pinWebPushSyncedThisSession = false;
+    emitNotifUiState(Notification.permission === 'granted' && !isUserNotifOptedOut(), false);
   }
 }
-
-let pinNotifBlockedModalOpened = false;
 
 function showNotifBlockedHelpModal(): void {
   document.getElementById('pin-notif-blocked-modal')?.remove();
@@ -2321,32 +2364,45 @@ document.addEventListener('visibilitychange', () => {
 
   pinNotifBlockedModalOpened = false;
   document.getElementById('pin-notif-blocked-modal')?.remove();
+  saveUserNotifPref(true);
   waAlerts.setPreferences({ desktopNotifEnabled: true });
 
-  if (!vault) return;
+  if (!vault) {
+    emitNotifUiState(true, false);
+    return;
+  }
+
+  emitNotifUiState(true, true);
   void ensureWebPushSubscribed(api, vault, false).then((res) => {
     if (res.subscribed) {
       pinWebPushSyncedThisSession = true;
+      emitNotifUiState(true, false);
       setGlobalStatus('Permiso habilitado: notificaciones Push activadas en este dispositivo.');
-    } else if (res.reason) {
-      setGlobalStatus(res.reason);
+    } else {
+      emitNotifUiState(true, false);
+      if (res.reason) setGlobalStatus(res.reason);
     }
   });
 });
 
 window.addEventListener('pin:notif-toggle', (ev: Event) => {
-  const enabled = Boolean((ev as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
+  if (pinNotifToggleBusy) return;
+  const desiredEnabled = Boolean((ev as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
 
   if (typeof window === 'undefined' || !('Notification' in window)) {
+    saveUserNotifPref(false);
     waAlerts.setPreferences({ desktopNotifEnabled: false });
+    emitNotifUiState(false, false);
     setGlobalStatus('Este navegador no soporta notificaciones.');
     return;
   }
 
-  // Si el permiso ya está bloqueado en Android/navegador, nunca mostrar "desactivadas": explicar cómo desbloquearlo
-  if (Notification.permission === 'denied') {
+  // Si el usuario intenta ACTIVAR pero el SO/navegador tiene el permiso bloqueado
+  if (desiredEnabled && Notification.permission === 'denied') {
+    saveUserNotifPref(false);
     waAlerts.setPreferences({ desktopNotifEnabled: false });
     pinWebPushSyncedThisSession = false;
+    emitNotifUiState(false, false);
     if (vault) {
       void unsubscribeWebPush(api, vault);
     }
@@ -2355,38 +2411,76 @@ window.addEventListener('pin:notif-toggle', (ev: Event) => {
     return;
   }
 
-  if (!vault) {
-    waAlerts.setPreferences({ desktopNotifEnabled: enabled });
-    return;
-  }
+  pinNotifToggleBusy = true;
 
-  if (enabled) {
+  if (desiredEnabled) {
     void (async () => {
-      const res = await ensureWebPushSubscribed(api, vault!, true);
-      if (res.subscribed) {
-        waAlerts.setPreferences({ desktopNotifEnabled: true });
-        pinWebPushSyncedThisSession = true;
-        setGlobalStatus('Notificaciones Push activadas en este dispositivo (incluso con app cerrada).');
-      } else if (Notification.permission === 'denied') {
-        waAlerts.setPreferences({ desktopNotifEnabled: false });
-        pinWebPushSyncedThisSession = false;
-        setGlobalStatus('Bloqueaste el permiso de notificaciones. Habilítalo en Ajustes para recibir avisos.');
-        showNotifBlockedHelpModal();
-      } else if (Notification.permission !== 'granted') {
-        waAlerts.setPreferences({ desktopNotifEnabled: false });
-        pinWebPushSyncedThisSession = false;
-        if (res.reason) setGlobalStatus(res.reason);
-      } else {
-        waAlerts.setPreferences({ desktopNotifEnabled: true });
-        if (res.reason) setGlobalStatus(res.reason);
+      try {
+        if (!vault) {
+          let perm: NotificationPermission = Notification.permission;
+          if (perm === 'default') {
+            perm = await Notification.requestPermission().catch(() => 'denied' as NotificationPermission);
+          }
+          const ok = perm === 'granted';
+          saveUserNotifPref(ok);
+          waAlerts.setPreferences({ desktopNotifEnabled: ok });
+          emitNotifUiState(ok, false);
+          if (perm === 'denied') {
+            setGlobalStatus('Bloqueaste el permiso de notificaciones. Habilítalo en Ajustes.');
+            showNotifBlockedHelpModal();
+          } else if (ok) {
+            setGlobalStatus('Notificaciones activadas.');
+          }
+          return;
+        }
+
+        const res = await ensureWebPushSubscribed(api, vault, true);
+        if (res.subscribed) {
+          saveUserNotifPref(true);
+          waAlerts.setPreferences({ desktopNotifEnabled: true });
+          pinWebPushSyncedThisSession = true;
+          emitNotifUiState(true, false);
+          setGlobalStatus('Notificaciones Push activadas en este dispositivo (incluso con app cerrada).');
+        } else if (Notification.permission === 'denied') {
+          saveUserNotifPref(false);
+          waAlerts.setPreferences({ desktopNotifEnabled: false });
+          pinWebPushSyncedThisSession = false;
+          emitNotifUiState(false, false);
+          setGlobalStatus('Bloqueaste el permiso de notificaciones. Habilítalo en Ajustes para recibir avisos.');
+          showNotifBlockedHelpModal();
+        } else if (Notification.permission !== 'granted') {
+          saveUserNotifPref(false);
+          waAlerts.setPreferences({ desktopNotifEnabled: false });
+          pinWebPushSyncedThisSession = false;
+          emitNotifUiState(false, false);
+          if (res.reason) setGlobalStatus(res.reason);
+        } else {
+          // Permiso concedido pero Push falló (ej. sin red o navegador sin PushManager): dejar notificaciones locales activas
+          saveUserNotifPref(true);
+          waAlerts.setPreferences({ desktopNotifEnabled: true });
+          pinWebPushSyncedThisSession = false;
+          emitNotifUiState(true, false);
+          setGlobalStatus(res.reason || 'Notificaciones activadas en este dispositivo.');
+        }
+      } finally {
+        pinNotifToggleBusy = false;
       }
     })();
   } else {
-    waAlerts.setPreferences({ desktopNotifEnabled: false });
-    pinWebPushSyncedThisSession = false;
-    void unsubscribeWebPush(api, vault).then(() => {
-      setGlobalStatus('Notificaciones desactivadas en este dispositivo.');
-    });
+    void (async () => {
+      try {
+        saveUserNotifPref(false);
+        waAlerts.setPreferences({ desktopNotifEnabled: false });
+        pinWebPushSyncedThisSession = false;
+        if (vault) {
+          await unsubscribeWebPush(api, vault);
+        }
+        emitNotifUiState(false, false);
+        setGlobalStatus('Notificaciones desactivadas en este dispositivo.');
+      } finally {
+        pinNotifToggleBusy = false;
+      }
+    })();
   }
 });
 
