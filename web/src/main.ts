@@ -2241,22 +2241,148 @@ async function ensureWebPushAutoSync(): Promise<void> {
   }
 }
 
+let pinNotifBlockedModalOpened = false;
+
+function showNotifBlockedHelpModal(): void {
+  document.getElementById('pin-notif-blocked-modal')?.remove();
+  pinNotifBlockedModalOpened = true;
+
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPad|iPhone|iPod/i.test(ua);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'pin-notif-blocked-modal';
+  overlay.className = 'pin-msg-action-overlay';
+
+  const closeModal = () => {
+    overlay.remove();
+    window.removeEventListener('keydown', onEsc);
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') closeModal();
+  };
+  window.addEventListener('keydown', onEsc);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) closeModal();
+  });
+
+  const card = document.createElement('div');
+  card.className = 'pin-msg-action-card';
+  card.setAttribute('role', 'dialog');
+
+  const title = document.createElement('div');
+  title.className = 'pin-msg-action-title';
+  title.textContent = 'Notificaciones bloqueadas';
+
+  const body = document.createElement('div');
+  body.className = 'pin-install-help-body';
+
+  if (isAndroid) {
+    body.innerHTML =
+      '<p>Android o tu navegador tienen bloqueadas las notificaciones de <strong>PIN-MLS</strong>. Actívalas así:</p>' +
+      '<ol>' +
+      '<li>Mantén presionado el ícono de <strong>PIN-MLS</strong> → <strong>Información de la app (ⓘ)</strong> → <strong>Notificaciones</strong> → Activar.</li>' +
+      '<li>Si usas el navegador, toca el ícono de ajustes a la izquierda de la dirección web → <strong>Permisos</strong> → <strong>Notificaciones</strong> → <strong>Permitir</strong>.</li>' +
+      '</ol>' +
+      '<p class="pin-install-help-note">Cuando vuelvas aquí tras permitirlas, se activarán solas.</p>';
+  } else if (isIOS) {
+    body.innerHTML =
+      '<p>Las notificaciones están bloqueadas en iOS:</p>' +
+      '<ol>' +
+      '<li>Abre <strong>Configuración</strong> → <strong>Notificaciones</strong> → <strong>PIN-MLS</strong>.</li>' +
+      '<li>Activa <strong>Permitir notificaciones</strong> y vuelve a la app.</li>' +
+      '</ol>';
+  } else {
+    body.innerHTML =
+      '<p>El navegador tiene bloqueado el permiso de notificaciones para este sitio:</p>' +
+      '<ol>' +
+      '<li>Haz clic en el ícono de ajustes a la izquierda de la barra de dirección.</li>' +
+      '<li>Cambia <strong>Notificaciones</strong> a <strong>Permitir</strong> y recarga la página.</li>' +
+      '</ol>';
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pin-msg-action-btn is-primary';
+  closeBtn.style.textAlign = 'center';
+  closeBtn.textContent = 'Entendido';
+  closeBtn.addEventListener('click', closeModal);
+
+  card.append(title, body, closeBtn);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !pinNotifBlockedModalOpened) return;
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+
+  pinNotifBlockedModalOpened = false;
+  document.getElementById('pin-notif-blocked-modal')?.remove();
+  waAlerts.setPreferences({ desktopNotifEnabled: true });
+
+  if (!vault) return;
+  void ensureWebPushSubscribed(api, vault, false).then((res) => {
+    if (res.subscribed) {
+      pinWebPushSyncedThisSession = true;
+      setGlobalStatus('Permiso habilitado: notificaciones Push activadas en este dispositivo.');
+    } else if (res.reason) {
+      setGlobalStatus(res.reason);
+    }
+  });
+});
+
 window.addEventListener('pin:notif-toggle', (ev: Event) => {
   const enabled = Boolean((ev as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
-  waAlerts.setPreferences({ desktopNotifEnabled: enabled });
-  if (!vault) return;
+
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    waAlerts.setPreferences({ desktopNotifEnabled: false });
+    setGlobalStatus('Este navegador no soporta notificaciones.');
+    return;
+  }
+
+  // Si el permiso ya está bloqueado en Android/navegador, nunca mostrar "desactivadas": explicar cómo desbloquearlo
+  if (Notification.permission === 'denied') {
+    waAlerts.setPreferences({ desktopNotifEnabled: false });
+    pinWebPushSyncedThisSession = false;
+    if (vault) {
+      void unsubscribeWebPush(api, vault);
+    }
+    setGlobalStatus('Notificaciones bloqueadas en este dispositivo. Habilítalas en Ajustes.');
+    showNotifBlockedHelpModal();
+    return;
+  }
+
+  if (!vault) {
+    waAlerts.setPreferences({ desktopNotifEnabled: enabled });
+    return;
+  }
 
   if (enabled) {
     void (async () => {
       const res = await ensureWebPushSubscribed(api, vault!, true);
       if (res.subscribed) {
+        waAlerts.setPreferences({ desktopNotifEnabled: true });
         pinWebPushSyncedThisSession = true;
         setGlobalStatus('Notificaciones Push activadas en este dispositivo (incluso con app cerrada).');
-      } else if (res.reason) {
-        setGlobalStatus(res.reason);
+      } else if (Notification.permission === 'denied') {
+        waAlerts.setPreferences({ desktopNotifEnabled: false });
+        pinWebPushSyncedThisSession = false;
+        setGlobalStatus('Bloqueaste el permiso de notificaciones. Habilítalo en Ajustes para recibir avisos.');
+        showNotifBlockedHelpModal();
+      } else if (Notification.permission !== 'granted') {
+        waAlerts.setPreferences({ desktopNotifEnabled: false });
+        pinWebPushSyncedThisSession = false;
+        if (res.reason) setGlobalStatus(res.reason);
+      } else {
+        waAlerts.setPreferences({ desktopNotifEnabled: true });
+        if (res.reason) setGlobalStatus(res.reason);
       }
     })();
   } else {
+    waAlerts.setPreferences({ desktopNotifEnabled: false });
     pinWebPushSyncedThisSession = false;
     void unsubscribeWebPush(api, vault).then(() => {
       setGlobalStatus('Notificaciones desactivadas en este dispositivo.');
