@@ -17,6 +17,11 @@ import { ensureWebPushSubscribed, registerAppServiceWorker, unsubscribeWebPush }
 import { applyWhatsAppLayoutClasses, waAlerts } from './ui/whatsappAndAlerts.js';
 import type { VaultGroup, VaultState } from './types.js';
 import {
+  openScheduleMessageModal,
+  rememberScheduledPreview,
+  type ServerScheduledItem,
+} from './ui/scheduledMessages.js';
+import {
   applySyncedFoldersState,
   filterGroupsByFolder,
   loadFoldersState,
@@ -1867,6 +1872,85 @@ function syncSilentComposerUi(): void {
     ? 'Escribe un mensaje silencioso (sin sonido)...'
     : 'Escribe un mensaje cifrado...';
 }
+
+document.getElementById('btn-schedule-msg')?.addEventListener('click', () => {
+  if (!vault || !activeGroupIdB64) {
+    setGlobalStatus('Abre una conversación activa para programar un mensaje.');
+    return;
+  }
+  const grp = vault.groups[activeGroupIdB64];
+  if (!grp || !grp.active) {
+    setGlobalStatus('Este chat no está activo para programar mensajes.');
+    return;
+  }
+
+  openScheduleMessageModal({
+    chatLabel: formatPin(grp.peerPin),
+    initialText: inputMsg.value.trim(),
+    initialSilent: nextMessageSilent,
+    onSchedule: async (cleanText, deliverAtMs, silent) => {
+      if (!vault) throw new Error('Sin bóveda activa');
+      const currentGrp = vault.groups[grp.groupIdB64];
+      if (!currentGrp || !currentGrp.active) throw new Error('Chat inactivo');
+
+      const clientMsgId = crypto.randomUUID();
+      const enc = await worker.mlsEncryptMessage(
+        currentGrp.groupIdB64,
+        JSON.stringify({
+          text: cleanText,
+          sentAtMs: deliverAtMs,
+          ...(silent ? { silent: true } : {}),
+        }),
+      );
+      vault.mlsStorageJson = enc.storageJson;
+      await saveVault(vault);
+
+      const res = await api.authedFetch(vault, '/v1/scheduled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupIdB64: currentGrp.groupIdB64,
+          epoch: enc.epoch,
+          clientMsgId,
+          ciphertext: enc.ciphertextB64,
+          deliverAtMs,
+          silent,
+        }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${txt.slice(0, 120)}`);
+      }
+      const data = (await res.json()) as { id: string };
+      rememberScheduledPreview(data.id, cleanText, deliverAtMs, silent);
+      inputMsg.value = '';
+      if (nextMessageSilent) {
+        nextMessageSilent = false;
+        syncSilentComposerUi();
+      }
+      setGlobalStatus('Mensaje programado y cifrado en el servidor.');
+    },
+    onLoadList: async () => {
+      if (!vault) return [];
+      const res = await api.authedFetch(
+        vault,
+        `/v1/scheduled?groupIdB64=${encodeURIComponent(grp.groupIdB64)}`,
+        { method: 'GET' },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { items?: ServerScheduledItem[] };
+      return Array.isArray(data.items) ? data.items : [];
+    },
+    onCancelItem: async (id) => {
+      if (!vault) return;
+      const res = await api.authedFetch(vault, `/v1/scheduled/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setGlobalStatus('Mensaje programado cancelado.');
+    },
+  });
+});
 
 btnToggleSilentMsg?.addEventListener('click', () => {
   nextMessageSilent = !nextMessageSilent;

@@ -3626,3 +3626,46 @@ body.pin-theme-custom .msg-bubble.theirs {
   -webkit-text-fill-color: var(--pin-bubble-theirs-fg) !important;
 }
 /* === PIN_PHASE2_FOLDERS_THEME_STYLE_END === */
+/* === PIN_PHASE3_SCHEDULED_STYLE_START === */
+#form-send-msg #btn-schedule-msg,
+#btn-schedule-msg.pin-schedule-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  width: 42px !important;
+  min-width: 42px !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: #e2e8f0 !important;
+  border: 1.5px solid #64748b !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  font-size: 1.02rem !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+}
+
+@media (max-width: 860px) {
+  #form-send-msg #btn-attach-file,
+  #form-send-msg #btn-voice-record,
+  #form-send-msg #btn-toggle-silent-msg,
+  #form-send-msg #btn-schedule-msg {
+    width: 36px !important;
+    min-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+  }
+}
+
+.pin-schedule-modal-card {
+  width: min(94vw, 400px) !important;
+  max-height: 86vh;
+  overflow-y: auto;
+}
+/* === PIN_PHASE3_SCHEDULED_STYLE_END === */
