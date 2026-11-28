@@ -361,6 +361,10 @@ function renderAll(): void {
     bubble.dataset.peerPin = formatPin(activeGrp.peerPin);
     bubble.dataset.mine = m.mine ? '1' : '0';
     bubble.dataset.groupId = activeGrp.groupIdB64;
+    if (m.silent) {
+      bubble.dataset.silent = '1';
+      bubble.classList.add('pin-msg-silent');
+    }
 
     const body = document.createElement('div');
     body.textContent = m.text;
@@ -369,7 +373,8 @@ function renderAll(): void {
     meta.className = 'msg-meta';
     const timeStr = new Date(m.sentAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const otherOwnDev = m.mine && m.senderDeviceId !== vault.deviceId ? ' (otro disp.)' : '';
-    meta.textContent = `${m.mine ? 'Tú' + otherOwnDev : formatPin(m.senderPin)} · ${timeStr} · #${m.groupSeq}`;
+    const silentTag = m.silent ? ' · 🔕 Silencioso' : '';
+    meta.textContent = `${m.mine ? 'Tú' + otherOwnDev : formatPin(m.senderPin)} · ${timeStr} · #${m.groupSeq}${silentTag}`;
 
     bubble.append(body, meta);
     messagesList.appendChild(bubble);
@@ -394,7 +399,11 @@ function renderAll(): void {
       : navigator.onLine
         ? 'Enviando…'
         : 'Sin señal · en cola';
-    meta.textContent = `Tú · ${timeStr} · ⏳ ${statusLabel}`;
+    if (item.silent) {
+      bubble.dataset.silent = '1';
+      bubble.classList.add('pin-msg-silent');
+    }
+    meta.textContent = `Tú · ${timeStr}${item.silent ? ' · 🔕' : ''} · ⏳ ${statusLabel}`;
 
     const actions = document.createElement('div');
     actions.className = 'pin-pending-actions';
@@ -1367,7 +1376,11 @@ async function syncNow(): Promise<void> {
           }
         } else if (outcome.kind === 'application' && outcome.plaintextJson) {
           if (!grp.messages.some((m) => m.groupSeq === env.groupSeq)) {
-            const parsed = JSON.parse(outcome.plaintextJson) as { text: string; sentAtMs: number };
+            const parsed = JSON.parse(outcome.plaintextJson) as {
+              text: string;
+              sentAtMs: number;
+              silent?: boolean;
+            };
             if (outcome.senderPin === vault.pin && (await tryHandleIncomingAliasSync(grp, parsed.text))) {
               dirty = true;
               continue;
@@ -1377,6 +1390,7 @@ async function syncNow(): Promise<void> {
               continue;
             }
             if (tryHandleIncomingMessageDelete(grp, outcome.senderPin, parsed.text)) {
+              waAlerts.suppressAlertsTemporarily(2400);
               dirty = true;
               continue;
             }
@@ -1393,6 +1407,10 @@ async function syncNow(): Promise<void> {
               });
               continue;
             }
+            const isIncomingSilent = parsed.silent === true;
+            if (isIncomingSilent && outcome.senderPin !== vault.pin) {
+              waAlerts.markSilentGroup(grp.groupIdB64, grp.peerPin);
+            }
             grp.messages.push({
               groupSeq: env.groupSeq,
               senderPin: outcome.senderPin,
@@ -1400,6 +1418,7 @@ async function syncNow(): Promise<void> {
               text: parsed.text,
               sentAtMs: parsed.sentAtMs,
               mine: outcome.senderPin === vault.pin,
+              ...(isIncomingSilent ? { silent: true } : {}),
             });
             grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
           }
@@ -1448,7 +1467,7 @@ async function syncNow(): Promise<void> {
   }
 }
 
-async function sendMessage(text: string): Promise<void> {
+async function sendMessage(text: string, opts?: { silent?: boolean }): Promise<void> {
   if (!vault || !activeGroupIdB64) return;
   const grp = vault.groups[activeGroupIdB64];
   if (!grp) return;
@@ -1475,6 +1494,7 @@ async function sendMessage(text: string): Promise<void> {
     displayText: clean,
     wireText: wrappedText,
     ...(att ? { attachment: att } : {}),
+    ...(opts?.silent ? { silent: true } : {}),
     createdAtMs: Date.now(),
     attempts: 0,
     ...(typeof navigator !== 'undefined' && !navigator.onLine
@@ -1789,13 +1809,44 @@ formInvite.addEventListener('submit', (e) => {
   void sendInvite(inputInvitePin.value, inputInviteNote.value);
 });
 
+const btnToggleSilentMsg = document.getElementById('btn-toggle-silent-msg') as HTMLButtonElement | null;
+const btnSendMsgEl = document.getElementById('btn-send-msg') as HTMLButtonElement | null;
+let nextMessageSilent = false;
+
+function syncSilentComposerUi(): void {
+  if (btnToggleSilentMsg) {
+    btnToggleSilentMsg.classList.toggle('is-active', nextMessageSilent);
+    btnToggleSilentMsg.setAttribute('aria-pressed', nextMessageSilent ? 'true' : 'false');
+    btnToggleSilentMsg.title = nextMessageSilent
+      ? 'Modo silencioso ACTIVO: este mensaje llegará sin sonido ni vibración (toca para desactivar)'
+      : 'Enviar este mensaje en silencio (sin sonido ni vibración)';
+  }
+  if (btnSendMsgEl) {
+    btnSendMsgEl.textContent = nextMessageSilent ? 'Enviar 🔕' : 'Enviar';
+  }
+  inputMsg.placeholder = nextMessageSilent
+    ? 'Escribe un mensaje silencioso (sin sonido)...'
+    : 'Escribe un mensaje cifrado...';
+}
+
+btnToggleSilentMsg?.addEventListener('click', () => {
+  nextMessageSilent = !nextMessageSilent;
+  syncSilentComposerUi();
+  inputMsg.focus();
+});
+
 formSendMsg.addEventListener('submit', async (e) => {
   e.preventDefault();
   const txt = inputMsg.value;
+  const sendAsSilent = nextMessageSilent;
   inputMsg.value = '';
+  if (nextMessageSilent) {
+    nextMessageSilent = false;
+    syncSilentComposerUi();
+  }
   try {
     const payload = waAlerts.consumeReplyAndWrapText(txt);
-    await sendMessage(payload);
+    await sendMessage(payload, { silent: sendAsSilent });
   } catch (err) {
     setGlobalStatus(`Error enviando mensaje: ${(err as Error).message}`);
   }
@@ -2972,34 +3023,113 @@ setMediaAuthProvider(() => {
 /* === PIN_MEDIA_BRIDGE_END === */
 
 /* === PIN_DELETE_MESSAGE_START === */
+const PIN_UUID_MEDIA_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractMediaIdsFromMessageText(rawText: string): string[] {
+  const found = new Set<string>();
+  const trimmed = rawText.trim();
+  if (!trimmed || !trimmed.includes('mediaId')) return [];
+
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > 6 || !node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, depth + 1);
+      return;
+    }
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k === 'mediaId' && typeof v === 'string' && PIN_UUID_MEDIA_RE.test(v.trim())) {
+        found.add(v.trim().toLowerCase());
+      } else if (typeof v === 'string' && v.trim().startsWith('{') && v.includes('mediaId')) {
+        try {
+          visit(JSON.parse(v), depth + 1);
+        } catch {
+          // Ignorado
+        }
+      } else if (v && typeof v === 'object') {
+        visit(v, depth + 1);
+      }
+    }
+  };
+
+  try {
+    visit(JSON.parse(trimmed), 0);
+  } catch {
+    // No es JSON
+  }
+  return Array.from(found);
+}
+
 function tryHandleIncomingMessageDelete(grp: VaultGroup, senderPin: string, rawText: string): boolean {
   const trimmed = rawText.trim();
   if (!trimmed.startsWith('{') || !trimmed.includes('__pin_msg_delete')) return false;
   try {
-    const obj = JSON.parse(trimmed) as { __pin_msg_delete?: unknown; targetSeq?: unknown };
-    if (obj.__pin_msg_delete !== 1 || typeof obj.targetSeq !== 'number' || !Number.isInteger(obj.targetSeq)) {
-      return false;
-    }
-    const targetSeq = obj.targetSeq;
+    const obj = JSON.parse(trimmed) as {
+      __pin_msg_delete?: unknown;
+      targetSeq?: unknown;
+      targetSentAtMs?: unknown;
+      bidirectional?: unknown;
+    };
+    if (obj.__pin_msg_delete !== 1) return false;
+
+    const targetSeq =
+      typeof obj.targetSeq === 'number' && Number.isInteger(obj.targetSeq) && obj.targetSeq >= 0
+        ? obj.targetSeq
+        : -1;
+    const targetSentAtMs =
+      typeof obj.targetSentAtMs === 'number' && Number.isFinite(obj.targetSentAtMs) && obj.targetSentAtMs > 0
+        ? obj.targetSentAtMs
+        : null;
+    if (targetSeq <= 0 && targetSentAtMs === null) return false;
+
+    const bidirectional = obj.bidirectional === true;
     const normSender = senderPin.replace(/[^A-Z0-9]/gi, '').toUpperCase();
     const isOwnSender = Boolean(vault && vault.pin.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normSender);
-    markSeqDeletedForPin(grp.peerPin, senderPin, targetSeq, isOwnSender);
-    grp.messages = grp.messages.filter((m) => {
-      if (m.groupSeq !== targetSeq) return true;
+
+    const matchesTarget = (m: VaultGroup['messages'][number]): boolean => {
+      const seqMatch = targetSeq > 0 && m.groupSeq === targetSeq;
+      const tsMatch = targetSentAtMs !== null && m.sentAtMs === targetSentAtMs;
+      if (!seqMatch && !tsMatch) return false;
+      if (bidirectional) return true;
       const msgSender = m.senderPin.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-      return msgSender !== normSender;
-    });
+      return msgSender === normSender;
+    };
+
+    const toRemove = grp.messages.filter(matchesTarget);
+    for (const removedMsg of toRemove) {
+      markMessageDeletedForPin(
+        grp.peerPin,
+        removedMsg as unknown as Record<string, unknown>,
+        true,
+      );
+    }
+
+    markSeqDeletedForPin(
+      grp.peerPin,
+      senderPin,
+      Math.max(0, targetSeq),
+      isOwnSender,
+      bidirectional,
+      targetSentAtMs,
+    );
+
+    grp.messages = grp.messages.filter((m) => !matchesTarget(m));
     return true;
   } catch {
     return false;
   }
 }
 
-async function sendMessageDeleteControl(grp: VaultGroup, targetSeq: number): Promise<void> {
+async function sendMessageDeleteControl(
+  grp: VaultGroup,
+  targetSeq: number,
+  targetSentAtMs?: number | null,
+): Promise<void> {
   if (!vault || !grp.active) return;
   const controlText = JSON.stringify({
     __pin_msg_delete: 1,
-    targetSeq,
+    targetSeq: Math.max(0, targetSeq),
+    ...(typeof targetSentAtMs === 'number' && targetSentAtMs > 0 ? { targetSentAtMs } : {}),
+    bidirectional: true,
   });
 
   for (let retry = 0; retry < 2; retry += 1) {
@@ -3022,6 +3152,7 @@ async function sendMessageDeleteControl(grp: VaultGroup, targetSeq: number): Pro
         epoch: enc.epoch,
         clientMsgId: crypto.randomUUID(),
         ciphertext: enc.ciphertextB64,
+        suppressPush: true,
       }),
     });
 
@@ -3050,34 +3181,36 @@ window.addEventListener('pin:delete-message', (ev: Event) => {
       scope?: 'me' | 'everyone';
     }>
   ).detail;
-  if (!detail || typeof detail.groupSeq !== 'number' || !Number.isInteger(detail.groupSeq)) return;
-  if (!vault) return;
+  if (!detail || !vault) return;
+
+  const targetSeq =
+    typeof detail.groupSeq === 'number' && Number.isInteger(detail.groupSeq) && detail.groupSeq >= 0
+      ? detail.groupSeq
+      : 0;
+  const targetTs =
+    typeof detail.sentAtMs === 'number' && Number.isFinite(detail.sentAtMs) && detail.sentAtMs > 0
+      ? detail.sentAtMs
+      : null;
+  if (targetSeq <= 0 && targetTs === null) return;
 
   const gid = detail.groupIdB64 || activeGroupIdB64;
   if (!gid) return;
   const grp = vault.groups[gid];
   if (!grp) return;
 
-  const targetSeq = detail.groupSeq;
-  const targetTs =
-    typeof detail.sentAtMs === 'number' && Number.isFinite(detail.sentAtMs) && detail.sentAtMs > 0
-      ? detail.sentAtMs
-      : null;
   const scope = detail.scope === 'everyone' ? 'everyone' : 'me';
 
   void (async () => {
     try {
       const targetMsg =
-        (targetTs !== null
+        (targetTs !== null && targetSeq > 0
           ? grp.messages.find((m) => m.groupSeq === targetSeq && m.sentAtMs === targetTs)
-          : undefined) ?? grp.messages.find((m) => m.groupSeq === targetSeq);
+          : undefined) ??
+        (targetSeq > 0 ? grp.messages.find((m) => m.groupSeq === targetSeq) : undefined) ??
+        (targetTs !== null ? grp.messages.find((m) => m.sentAtMs === targetTs) : undefined);
+
       if (!targetMsg) {
         setGlobalStatus('No se encontró ese mensaje en el historial local.');
-        return;
-      }
-
-      if (scope === 'everyone' && !targetMsg.mine) {
-        setGlobalStatus('Solo puedes eliminar para todos tus propios mensajes.');
         return;
       }
 
@@ -3087,31 +3220,46 @@ window.addEventListener('pin:delete-message', (ev: Event) => {
           return;
         }
         setGlobalStatus('Eliminando mensaje para todos…');
-        await sendMessageDeleteControl(grp, targetSeq);
+        await sendMessageDeleteControl(grp, targetMsg.groupSeq, targetMsg.sentAtMs);
+
+        // Purgar adjuntos cifrados en Supabase si el mensaje contenía media
+        const mediaIds = extractMediaIdsFromMessageText(targetMsg.text);
+        for (const mediaId of mediaIds) {
+          void api
+            .authedFetch(vault!, `/v1/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' })
+            .catch(() => undefined);
+        }
       }
 
-      // Registrar tombstone y purgar el respaldo en localStorage ANTES de saveVault()
       markMessageDeletedForPin(
         grp.peerPin,
         targetMsg as unknown as Record<string, unknown>,
         scope === 'everyone',
       );
       if (scope === 'everyone') {
-        markSeqDeletedForPin(grp.peerPin, targetMsg.senderPin, targetSeq, true);
+        markSeqDeletedForPin(
+          grp.peerPin,
+          targetMsg.senderPin,
+          targetMsg.groupSeq,
+          targetMsg.mine,
+          true,
+          targetMsg.sentAtMs,
+        );
       }
 
       grp.messages = grp.messages.filter((m) => {
         if (m === targetMsg) return false;
-        if (targetTs !== null && m.groupSeq === targetSeq && m.sentAtMs === targetTs) return false;
-        if (scope === 'everyone' && m.groupSeq === targetSeq && m.mine) return false;
+        if (targetTs !== null && m.sentAtMs === targetTs && m.groupSeq === targetMsg.groupSeq) return false;
+        if (scope === 'everyone' && targetMsg.groupSeq > 0 && m.groupSeq === targetMsg.groupSeq) return false;
         return true;
       });
 
+      waAlerts.suppressAlertsTemporarily(2400);
       await saveVault(vault);
       renderAll();
       setGlobalStatus(
         scope === 'everyone'
-          ? 'Mensaje eliminado para todos.'
+          ? 'Mensaje eliminado para todos sin dejar rastro.'
           : 'Mensaje eliminado de este dispositivo.',
       );
     } catch (err) {
@@ -3263,6 +3411,7 @@ async function sendSingleOutboxItem(
             text: item.wireText,
             sentAtMs: sentAtMsToSend,
             ...(item.attachment ? { attachment: item.attachment } : {}),
+            ...(item.silent ? { silent: true } : {}),
           }),
         );
         vault.mlsStorageJson = enc.storageJson;
@@ -3287,6 +3436,7 @@ async function sendSingleOutboxItem(
               epoch: epochToSend,
               clientMsgId: item.clientMsgId,
               ciphertext: ciphertextToSend,
+              ...(item.silent ? { silent: true } : {}),
             }),
           }),
         timeoutMs,

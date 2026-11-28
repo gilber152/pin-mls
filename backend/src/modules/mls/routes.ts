@@ -63,6 +63,8 @@ interface MessageBody {
   epoch?: unknown;
   clientMsgId?: unknown;
   ciphertext?: unknown;
+  silent?: unknown;
+  suppressPush?: unknown;
 }
 
 export async function registerMlsRoutes(fastify: FastifyInstance): Promise<void> {
@@ -429,8 +431,14 @@ export async function registerMlsRoutes(fastify: FastifyInstance): Promise<void>
         groupSeq,
       );
 
-      if (msgType === 'application') {
-        void notifyGroupMembersWebPush(groupId, senderDeviceId, req.auth!.pin, groupId.toString('base64'));
+      if (msgType === 'application' && b?.suppressPush !== true) {
+        void notifyGroupMembersWebPush(
+          groupId,
+          senderDeviceId,
+          req.auth!.pin,
+          groupId.toString('base64'),
+          { silent: b?.silent === true },
+        );
       }
 
       return reply.code(200).send({ groupSeq });

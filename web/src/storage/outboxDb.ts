@@ -9,6 +9,7 @@ export interface OutboxItem {
   displayText: string;
   wireText: string;
   attachment?: unknown;
+  silent?: boolean;
   createdAtMs: number;
   attempts: number;
   lastError?: string;

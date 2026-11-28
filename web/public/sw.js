@@ -7,7 +7,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let data = { kind: 'message', groupIdB64: '' };
+  let data = { kind: 'message', groupIdB64: '', silent: false };
   if (event.data) {
     try {
       const parsed = event.data.json();
@@ -23,29 +23,31 @@ self.addEventListener('push', (event) => {
     (async () => {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
-      // Notificar a las pestañas vivas para sincronizar sin bloquear la notificación del SO
       for (const client of clients) {
         try {
           client.postMessage({
             type: 'PIN_PUSH_WAKE',
             kind: data.kind,
             groupIdB64: data.groupIdB64 || '',
+            silent: Boolean(data.silent),
           });
         } catch {
           // Ignorado
         }
       }
 
-      // Solo omitir la notificación del SO si el usuario está mirando activamente la app
       if (clients.some((c) => c.visibilityState === 'visible' && c.focused)) {
         return;
       }
 
       const isInvite = data.kind === 'invite';
+      const isSilent = !isInvite && Boolean(data.silent);
       const title = 'PIN-MLS';
       const body = isInvite
         ? 'Tienes una nueva solicitud de contacto.'
-        : 'Tienes un nuevo mensaje cifrado.';
+        : isSilent
+          ? 'Nuevo mensaje silencioso cifrado.'
+          : 'Tienes un nuevo mensaje cifrado.';
       const tag = isInvite
         ? 'pin-mls-invite'
         : data.groupIdB64
@@ -56,19 +58,27 @@ self.addEventListener('push', (event) => {
           ? `/?openGroup=${encodeURIComponent(data.groupIdB64)}`
           : '/';
 
-      await self.registration.showNotification(title, {
+      const notifOptions = {
         body,
         icon: '/icon-192.png',
         badge: '/badge-72.png',
         tag,
-        renotify: true,
-        vibrate: [200, 100, 200],
+        silent: isSilent,
+        renotify: !isSilent,
         data: {
           url: targetUrl,
           groupIdB64: data.groupIdB64 || '',
           kind: data.kind,
+          silent: isSilent,
         },
-      });
+      };
+
+      // Chromium lanza TypeError si se envía vibrate junto con silent: true
+      if (!isSilent) {
+        notifOptions.vibrate = [200, 100, 200];
+      }
+
+      await self.registration.showNotification(title, notifOptions);
     })(),
   );
 });

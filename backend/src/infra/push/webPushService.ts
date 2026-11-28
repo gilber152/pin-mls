@@ -105,6 +105,7 @@ export async function removeWebPushSubscription(params: {
 async function sendToSubscriptions(
   subs: StoredPushSubscription[],
   payloadObj: Record<string, unknown>,
+  urgency: 'very-low' | 'low' | 'normal' | 'high' = 'high',
 ): Promise<void> {
   if (!configureVapidOnce() || subs.length === 0) return;
 
@@ -118,7 +119,7 @@ async function sendToSubscriptions(
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
           payload,
-          { TTL: 86400, urgency: 'high' },
+          { TTL: 86400, urgency },
         );
       } catch (err) {
         const statusCode = (err as { statusCode?: number }).statusCode;
@@ -137,6 +138,7 @@ export async function notifyGroupMembersWebPush(
   senderDeviceId: string,
   senderPin: string,
   groupIdB64: string,
+  options?: { silent?: boolean },
 ): Promise<void> {
   if (!isWebPushEnabled()) return;
   try {
@@ -150,11 +152,17 @@ export async function notifyGroupMembersWebPush(
          AND s.pin <> $3`,
       [groupId, senderDeviceId, senderPin],
     );
-    await sendToSubscriptions(res.rows, {
-      kind: 'message',
-      groupIdB64,
-      ts: Date.now(),
-    });
+    const isSilent = Boolean(options?.silent);
+    await sendToSubscriptions(
+      res.rows,
+      {
+        kind: 'message',
+        groupIdB64,
+        ...(isSilent ? { silent: true } : {}),
+        ts: Date.now(),
+      },
+      isSilent ? 'normal' : 'high',
+    );
   } catch (err) {
     console.warn('[web-push] Error enviando notificación de grupo:', (err as Error).message);
   }

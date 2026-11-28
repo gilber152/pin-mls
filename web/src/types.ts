@@ -20,6 +20,7 @@ export interface VaultChatMessage {
   text: string;
   sentAtMs: number;
   mine: boolean;
+  silent?: boolean;
 }
 
 export interface VaultGroup {

@@ -16,6 +16,7 @@ export interface IncomingMessageAlert {
   senderLabel: string;
   previewText: string;
   groupId?: string;
+  silent?: boolean;
 }
 
 interface ReplyContext {
@@ -762,7 +763,7 @@ class SoundAndNotificationController {
       const seqMatch = metaText.match(/#(\d+)/);
       if (seqMatch) groupSeq = Number(seqMatch[1]);
     }
-    const hasValidSeq = Number.isInteger(groupSeq) && groupSeq > 0;
+    const hasValidSeq = (Number.isInteger(groupSeq) && groupSeq > 0) || (Number.isFinite(Number(bubble.dataset.sentAtMs ?? "")) && Number(bubble.dataset.sentAtMs ?? "") > 0);
     const groupIdB64 = (bubble.dataset.groupId ?? '').trim();
     const sentAtMs = Number(bubble.dataset.sentAtMs ?? '') || undefined;
     const mine = bubble.dataset.mine === '1' || bubble.classList.contains('mine');
@@ -847,23 +848,21 @@ class SoundAndNotificationController {
       });
       card.appendChild(delMeBtn);
 
-      if (mine) {
-        const delAllBtn = document.createElement('button');
-        delAllBtn.type = 'button';
-        delAllBtn.className = 'pin-msg-action-btn is-danger';
-        delAllBtn.textContent = '🗑️ Eliminar para todos';
-        delAllBtn.addEventListener('click', () => {
-          closeMenu();
-          const ok = window.confirm('¿Eliminar este mensaje para todos en esta conversación?');
-          if (!ok) return;
-          window.dispatchEvent(
-            new CustomEvent('pin:delete-message', {
-              detail: { groupIdB64, groupSeq, sentAtMs, scope: 'everyone' },
-            }),
-          );
-        });
-        card.appendChild(delAllBtn);
-      }
+      const delAllBtn = document.createElement('button');
+      delAllBtn.type = 'button';
+      delAllBtn.className = 'pin-msg-action-btn is-danger';
+      delAllBtn.textContent = '🗑️ Eliminar para todos';
+      delAllBtn.addEventListener('click', () => {
+        closeMenu();
+        const ok = window.confirm('¿Eliminar este mensaje para todos sin dejar rastro?');
+        if (!ok) return;
+        window.dispatchEvent(
+          new CustomEvent('pin:delete-message', {
+            detail: { groupIdB64, groupSeq, sentAtMs, scope: 'everyone' },
+          }),
+        );
+      });
+      card.appendChild(delAllBtn);
     }
 
     const cancelBtn = document.createElement('button');
@@ -2107,12 +2106,46 @@ class SoundAndNotificationController {
     }
   }
 
+  private recentSilentGroups = new Map<string, number>();
+
+  markSilentGroup(groupIdB64?: string, peerPin?: string): void {
+    const until = Date.now() + 6000;
+    if (groupIdB64) this.recentSilentGroups.set(groupIdB64, until);
+    if (peerPin) {
+      const compact = peerPin.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      if (compact) this.recentSilentGroups.set(compact, until);
+      if (compact.length === 8) {
+        this.recentSilentGroups.set(`${compact.slice(0, 4)}-${compact.slice(4)}`, until);
+      }
+    }
+  }
+
+  suppressAlertsTemporarily(ms = 2200): void {
+    this.suppressNotificationsFor(ms);
+  }
+
+  private isRecentlySilentGroup(groupKey?: string): boolean {
+    if (!groupKey) return false;
+    const now = Date.now();
+    for (const [k, exp] of this.recentSilentGroups.entries()) {
+      if (exp < now) this.recentSilentGroups.delete(k);
+    }
+    const expDirect = this.recentSilentGroups.get(groupKey);
+    if (expDirect && expDirect >= now) return true;
+    const compact = groupKey.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const expCompact = compact ? this.recentSilentGroups.get(compact) : undefined;
+    return Boolean(expCompact && expCompact >= now);
+  }
+
   async notifyIncomingMessage(alert: IncomingMessageAlert): Promise<void> {
+    const isSilent = Boolean(alert.silent) || this.isRecentlySilentGroup(alert.groupId);
     const cleanPreview = this.replacePinsWithAliasesInText(
       extractCleanMessageText(alert.previewText)
     );
     const cleanSender = this.replacePinsWithAliasesInText(alert.senderLabel);
-    this.showInAppToast({ ...alert, senderLabel: cleanSender, previewText: cleanPreview });
+    const displayPreview = isSilent ? `🔕 ${cleanPreview}` : cleanPreview;
+
+    this.showInAppToast({ ...alert, senderLabel: cleanSender, previewText: displayPreview });
 
     if (
       this.desktopNotifEnabled &&
@@ -2121,10 +2154,29 @@ class SoundAndNotificationController {
       Notification.permission === 'granted' &&
       (document.hidden || !document.hasFocus())
     ) {
-      await this.showSystemNotification(cleanSender, cleanPreview, alert.groupId);
+      if (isSilent) {
+        try {
+          const notif = new Notification(cleanSender, {
+            body: displayPreview,
+            icon: '/icon-192.png',
+            tag: alert.groupId ? `pin-mls-msg-${alert.groupId}` : 'pin-mls-msg',
+            silent: true,
+          });
+          notif.onclick = () => {
+            window.focus();
+            notif.close();
+          };
+        } catch {
+          // Ignorado en navegadores que bloquean Notification directa
+        }
+      } else {
+        await this.showSystemNotification(cleanSender, cleanPreview, alert.groupId);
+      }
     }
 
-    await this.playMessageTone();
+    if (!isSilent) {
+      await this.playMessageTone();
+    }
   }
 
   private getOrCreateVoiceUrl(voice: VoicePayload): string | null {
@@ -2935,10 +2987,12 @@ class SoundAndNotificationController {
           activeTitle?.dataset.pinOriginal ||
           'Nuevo mensaje';
 
+        const isSilentBubble = el.dataset.silent === '1' || el.classList.contains('pin-msg-silent');
         newlyReceived.push({
           senderLabel: sender,
           previewText: cleanText.slice(0, 120),
           ...(currentChatKey ? { groupId: currentChatKey } : {}),
+          ...(isSilentBubble ? { silent: true } : {}),
         });
       }
     }

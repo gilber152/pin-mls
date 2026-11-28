@@ -4,6 +4,7 @@ import { pool } from '../../infra/db.js';
 import {
   createSignedMediaDownload,
   createSignedMediaUpload,
+  deleteMediaObject,
   ensureMediaObjectsTable,
   isMediaStorageEnabled,
 } from '../../infra/media/supabaseMediaService.js';
@@ -120,6 +121,34 @@ export async function registerMediaRoutes(fastify: FastifyInstance): Promise<voi
       } catch (err) {
         req.log.error({ err }, 'Error generando URL firmada de descarga en Supabase');
         return reply.code(502).send({ error: 'MEDIA_DOWNLOAD_SIGN_ERROR' });
+      }
+    },
+  );
+
+  fastify.delete<{ Params: { mediaId: string } }>(
+    '/v1/media/:mediaId',
+    { preHandler: [fastify.verifyJwt] },
+    async (req, reply) => {
+      if (!isMediaStorageEnabled()) {
+        return reply.code(503).send({ error: 'MEDIA_STORAGE_NOT_CONFIGURED' });
+      }
+
+      const mediaId = (req.params.mediaId ?? '').trim().toLowerCase();
+      if (!UUID_RE.test(mediaId)) {
+        return reply.code(400).send({ error: 'INVALID_MEDIA_ID' });
+      }
+
+      try {
+        const res = await deleteMediaObject({
+          mediaId,
+          deviceId: req.auth!.deviceId!,
+        });
+        if (res.status === 'not_found') return reply.code(404).send({ error: 'MEDIA_NOT_FOUND' });
+        if (res.status === 'forbidden') return reply.code(403).send({ error: 'NOT_A_GROUP_MEMBER' });
+        return reply.code(200).send({ deleted: true });
+      } catch (err) {
+        req.log.error({ err }, 'Error eliminando objeto media en Supabase');
+        return reply.code(502).send({ error: 'MEDIA_DELETE_ERROR' });
       }
     },
   );

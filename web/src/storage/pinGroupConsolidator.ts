@@ -45,19 +45,37 @@ function extractCleanMessageText(rawText: string): string {
   return trimmed;
 }
 
-function parseControlDeleteSeq(rawText: string): number | null {
+interface ParsedDeleteControl {
+  targetSeq: number;
+  targetSentAtMs?: number;
+  bidirectional: boolean;
+}
+
+function parseControlDelete(rawText: string): ParsedDeleteControl | null {
   const trimmed = rawText.trim();
   if (!trimmed.startsWith('{') || !trimmed.includes('__pin_msg_delete')) return null;
   try {
-    const obj = JSON.parse(trimmed) as { __pin_msg_delete?: unknown; targetSeq?: unknown };
-    if (
-      obj.__pin_msg_delete === 1 &&
-      typeof obj.targetSeq === 'number' &&
-      Number.isInteger(obj.targetSeq) &&
-      obj.targetSeq > 0
-    ) {
-      return obj.targetSeq;
-    }
+    const obj = JSON.parse(trimmed) as {
+      __pin_msg_delete?: unknown;
+      targetSeq?: unknown;
+      targetSentAtMs?: unknown;
+      bidirectional?: unknown;
+    };
+    if (obj.__pin_msg_delete !== 1) return null;
+    const targetSeq =
+      typeof obj.targetSeq === 'number' && Number.isInteger(obj.targetSeq) && obj.targetSeq >= 0
+        ? obj.targetSeq
+        : -1;
+    const targetSentAtMs =
+      typeof obj.targetSentAtMs === 'number' && Number.isFinite(obj.targetSentAtMs) && obj.targetSentAtMs > 0
+        ? obj.targetSentAtMs
+        : undefined;
+    if (targetSeq <= 0 && !targetSentAtMs) return null;
+    return {
+      targetSeq: Math.max(0, targetSeq),
+      ...(targetSentAtMs ? { targetSentAtMs } : {}),
+      bidirectional: obj.bidirectional === true,
+    };
   } catch {
     // No es señal de control
   }
@@ -175,35 +193,63 @@ function filterMessagesAgainstDeleted(
   // 1. Absorber cualquier sobre de control __pin_msg_delete presente en los mensajes
   for (const msg of messages) {
     const rawText = typeof msg['text'] === 'string' ? msg['text'] : '';
-    const targetSeq = parseControlDeleteSeq(rawText);
-    if (targetSeq === null) continue;
-    const sender = typeof msg['senderPin'] === 'string' ? msg['senderPin'] : '';
-    const token = buildSeqToken(sender, targetSeq);
-    if (normalizeCompact(sender) && !seqSet.has(token)) {
-      seqSet.add(token);
-      bucket.seqs.push(token);
-      deletedDirty = true;
+    const del = parseControlDelete(rawText);
+    if (!del) continue;
+
+    if (del.targetSeq > 0) {
+      if (del.bidirectional) {
+        const anyToken = `any:${del.targetSeq}`;
+        if (!seqSet.has(anyToken)) {
+          seqSet.add(anyToken);
+          bucket.seqs.push(anyToken);
+          deletedDirty = true;
+        }
+      } else {
+        const sender = typeof msg['senderPin'] === 'string' ? msg['senderPin'] : '';
+        const token = buildSeqToken(sender, del.targetSeq);
+        if (normalizeCompact(sender) && !seqSet.has(token)) {
+          seqSet.add(token);
+          bucket.seqs.push(token);
+          deletedDirty = true;
+        }
+        if (msg['mine'] === true) {
+          const mineToken = `mine:${del.targetSeq}`;
+          if (!seqSet.has(mineToken)) {
+            seqSet.add(mineToken);
+            bucket.seqs.push(mineToken);
+            deletedDirty = true;
+          }
+        }
+      }
     }
-    if (msg['mine'] === true) {
-      const mineToken = `mine:${targetSeq}`;
-      if (!seqSet.has(mineToken)) {
-        seqSet.add(mineToken);
-        bucket.seqs.push(mineToken);
+    if (del.targetSentAtMs && del.targetSentAtMs > 0) {
+      const tsToken = `ts:${del.targetSentAtMs}`;
+      if (!seqSet.has(tsToken)) {
+        seqSet.add(tsToken);
+        bucket.seqs.push(tsToken);
         deletedDirty = true;
       }
     }
   }
 
-  // 2. Descartar señales de control y mensajes marcados como eliminados
+  // 2. Descartar señales de control y mensajes marcados como eliminados (sin dejar rastro)
   const filtered = messages.filter((msg) => {
     const rawText = typeof msg['text'] === 'string' ? msg['text'] : '';
-    if (parseControlDeleteSeq(rawText) !== null) return false;
+    if (parseControlDelete(rawText) !== null) return false;
 
     const dedupKey = buildMessageDedupKey(msg);
     if (keySet.has(dedupKey)) return false;
 
+    const ts = getMessageTime(msg);
+    if (ts > 0 && seqSet.has(`ts:${ts}`)) {
+      return false;
+    }
+
     const seq = getMessageSeq(msg);
     if (seq > 0) {
+      if (seqSet.has(`any:${seq}`)) {
+        return false;
+      }
       const sender = typeof msg['senderPin'] === 'string' ? msg['senderPin'] : '';
       if (normalizeCompact(sender) && seqSet.has(buildSeqToken(sender, seq))) {
         return false;
@@ -284,20 +330,38 @@ export function markSeqDeletedForPin(
   senderPin: string,
   groupSeq: number,
   isMine = false,
+  bidirectional = false,
+  targetSentAtMs?: number | null,
 ): void {
   const canonical = toCanonicalPin(pin);
-  if (!canonical || !Number.isInteger(groupSeq) || groupSeq <= 0) return;
+  const hasSeq = Number.isInteger(groupSeq) && groupSeq > 0;
+  const hasTs = typeof targetSentAtMs === 'number' && Number.isFinite(targetSentAtMs) && targetSentAtMs > 0;
+  if (!canonical || (!hasSeq && !hasTs)) return;
 
   const deletedStore = loadJsonStorage<StoredDeletedMessages>(PIN_DELETED_MSGS_STORAGE_KEY, {});
   const bucket = getOrCreateDeletedBucket(deletedStore, canonical);
-  const token = buildSeqToken(senderPin, groupSeq);
-  if (normalizeCompact(senderPin) && !bucket.seqs.includes(token)) {
-    bucket.seqs.push(token);
+  if (hasSeq) {
+    if (bidirectional) {
+      const anyToken = `any:${groupSeq}`;
+      if (!bucket.seqs.includes(anyToken)) {
+        bucket.seqs.push(anyToken);
+      }
+    }
+    const token = buildSeqToken(senderPin, groupSeq);
+    if (normalizeCompact(senderPin) && !bucket.seqs.includes(token)) {
+      bucket.seqs.push(token);
+    }
+    if (isMine) {
+      const mineToken = `mine:${groupSeq}`;
+      if (!bucket.seqs.includes(mineToken)) {
+        bucket.seqs.push(mineToken);
+      }
+    }
   }
-  if (isMine) {
-    const mineToken = `mine:${groupSeq}`;
-    if (!bucket.seqs.includes(mineToken)) {
-      bucket.seqs.push(mineToken);
+  if (hasTs) {
+    const tsToken = `ts:${targetSentAtMs}`;
+    if (!bucket.seqs.includes(tsToken)) {
+      bucket.seqs.push(tsToken);
     }
   }
   saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);

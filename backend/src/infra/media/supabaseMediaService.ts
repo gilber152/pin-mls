@@ -191,3 +191,39 @@ export async function createSignedMediaDownload(params: {
     expiresInSec,
   };
 }
+
+export async function deleteMediaObject(params: {
+  mediaId: string;
+  deviceId: string;
+}): Promise<{ status: 'deleted' | 'not_found' | 'forbidden' }> {
+  await ensureMediaObjectsTable();
+  const rowRes = await pool.query<{ group_id: Buffer; object_path: string }>(
+    `SELECT group_id, object_path
+     FROM media_objects
+     WHERE media_id = $1`,
+    [params.mediaId],
+  );
+
+  if (rowRes.rows.length === 0) {
+    return { status: 'not_found' };
+  }
+
+  const row = rowRes.rows[0];
+  const memRes = await pool.query(
+    `SELECT 1 FROM group_members WHERE group_id = $1 AND device_id::text = $2`,
+    [row.group_id, params.deviceId],
+  );
+  if (memRes.rows.length === 0) {
+    return { status: 'forbidden' };
+  }
+
+  try {
+    const supabase = getSupabaseAdmin();
+    await supabase.storage.from(env.SUPABASE_MEDIA_BUCKET).remove([row.object_path]);
+  } catch (err) {
+    console.warn('[media] Aviso eliminando objeto en Supabase:', (err as Error).message);
+  }
+
+  await pool.query(`DELETE FROM media_objects WHERE media_id = $1`, [params.mediaId]);
+  return { status: 'deleted' };
+}

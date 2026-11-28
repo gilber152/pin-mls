@@ -3340,3 +3340,29 @@ button[aria-label*="audio" i] {
   font-weight: 700 !important;
 }
 /* === PIN_MNEMONIC_WHITE_READABLE_END === */
+/* === PIN_PHASE1_SILENT_STYLE_START === */
+.pin-silent-toggle-btn {
+  min-width: 40px;
+  padding: 0 10px !important;
+  flex: 0 0 auto;
+  opacity: 0.72;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
+}
+
+.pin-silent-toggle-btn:hover {
+  opacity: 1;
+}
+
+.pin-silent-toggle-btn.is-active {
+  opacity: 1 !important;
+  background: #4f46e5 !important;
+  border-color: #6366f1 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
+}
+
+.msg-bubble.pin-msg-silent {
+  border-left: 3px solid #6366f1 !important;
+}
+/* === PIN_PHASE1_SILENT_STYLE_END === */
