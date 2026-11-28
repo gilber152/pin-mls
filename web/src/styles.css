@@ -3403,3 +3403,226 @@ button[aria-label*="audio" i] {
   border-left: 3px solid #6366f1 !important;
 }
 /* === PIN_PHASE1_SILENT_STYLE_END === */
+/* === PIN_PHASE2_FOLDERS_THEME_STYLE_START === */
+.pin-folder-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 8px 0;
+  margin-bottom: 6px;
+  scrollbar-width: thin;
+}
+
+.pin-folder-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px !important;
+  min-height: 30px !important;
+  border-radius: 999px !important;
+  background: rgba(148, 163, 184, 0.14) !important;
+  border: 1px solid rgba(148, 163, 184, 0.35) !important;
+  color: inherit !important;
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pin-folder-tab.is-active {
+  background: var(--pin-accent, var(--accent)) !important;
+  border-color: var(--pin-accent, var(--accent)) !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+.pin-folder-add-btn {
+  padding: 5px 9px !important;
+  font-size: 0.9rem !important;
+}
+
+.pin-folder-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.35);
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.pin-chat-card-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pin-chat-folder-btn {
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  background: rgba(148, 163, 184, 0.16) !important;
+  border: 1px solid rgba(148, 163, 184, 0.3) !important;
+  font-size: 0.82rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.pin-folder-modal-card,
+.pin-theme-modal-card {
+  width: min(94vw, 420px) !important;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.pin-folder-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.pin-folder-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: #e2e8f0 !important;
+  -webkit-text-fill-color: #e2e8f0 !important;
+  cursor: pointer;
+}
+
+.pin-folder-form-row {
+  display: flex;
+  gap: 8px;
+}
+
+.pin-folder-icon-input {
+  width: 56px !important;
+  text-align: center;
+  flex: 0 0 56px;
+}
+
+.pin-folder-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #334155;
+}
+
+.pin-folder-manage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #cbd5e1 !important;
+  -webkit-text-fill-color: #cbd5e1 !important;
+}
+
+.pin-folder-manage-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.pin-theme-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pin-theme-preset-btn {
+  padding: 8px 10px !important;
+  border-radius: 10px !important;
+  background: #1e293b !important;
+  border: 1px solid #334155 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-size: 0.78rem !important;
+  text-align: left !important;
+}
+
+.pin-theme-preset-btn.is-active {
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
+}
+
+.pin-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85rem;
+  color: #e2e8f0 !important;
+  -webkit-text-fill-color: #e2e8f0 !important;
+}
+
+.pin-theme-row input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pin-theme-select {
+  width: 55% !important;
+  padding: 6px 8px !important;
+  font-size: 0.84rem !important;
+}
+
+/* Aplicación efectiva del motor de temas en PC y móvil */
+body.pin-theme-custom,
+body.pin-theme-custom input,
+body.pin-theme-custom button,
+body.pin-theme-custom select {
+  font-family: var(--pin-font-family, system-ui, sans-serif) !important;
+}
+
+body.pin-theme-custom .chat-pane,
+body.pin-theme-custom #messages-list {
+  background: var(--pin-chat-bg) !important;
+}
+
+body.pin-theme-custom .sidebar,
+body.pin-theme-custom .panel,
+body.pin-theme-custom .topbar {
+  background: var(--pin-panel-bg) !important;
+  color: var(--pin-panel-fg) !important;
+}
+
+body.pin-theme-custom .btn-primary {
+  background: var(--pin-accent) !important;
+  border-color: var(--pin-accent) !important;
+}
+
+body.pin-theme-custom .msg-bubble {
+  font-size: var(--pin-msg-font-size, 15px) !important;
+}
+
+body.pin-theme-custom .msg-bubble.mine {
+  background: var(--pin-bubble-mine-bg) !important;
+  color: var(--pin-bubble-mine-fg) !important;
+  -webkit-text-fill-color: var(--pin-bubble-mine-fg) !important;
+}
+
+body.pin-theme-custom .msg-bubble.theirs {
+  background: var(--pin-bubble-theirs-bg) !important;
+  color: var(--pin-bubble-theirs-fg) !important;
+  -webkit-text-fill-color: var(--pin-bubble-theirs-fg) !important;
+}
+/* === PIN_PHASE2_FOLDERS_THEME_STYLE_END === */

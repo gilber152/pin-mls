@@ -16,6 +16,19 @@ import { VoiceCallController, isVoiceCallSignalText } from './call/voiceCall.js'
 import { ensureWebPushSubscribed, registerAppServiceWorker, unsubscribeWebPush } from './net/webPush.js';
 import { applyWhatsAppLayoutClasses, waAlerts } from './ui/whatsappAndAlerts.js';
 import type { VaultGroup, VaultState } from './types.js';
+import {
+  applySyncedFoldersState,
+  filterGroupsByFolder,
+  loadFoldersState,
+  openAssignChatToFoldersModal,
+  renderFolderTabs,
+} from './ui/folders.js';
+import {
+  applySyncedThemePrefs,
+  applyThemePrefs,
+  loadThemePrefs,
+  openAppearanceModal,
+} from './ui/themeEngine.js';
 import { loadVault, saveVault, wipeVault, setPinAlias, loadPinAliases, applySyncedPinAliases } from './storage/vaultDb.js';
 import { archiveMessagesForPin, consolidateVaultGroupsByPin, markMessageDeletedForPin, markSeqDeletedForPin } from './storage/pinGroupConsolidator.js';
 import { CryptoWorkerClient, type StartedLinkSessionDto } from './worker/workerClient.js';
@@ -298,14 +311,21 @@ function renderAll(): void {
   });
 
   badgeChats.textContent = String(groups.length);
+  const folderTabsEl = document.getElementById('pin-folder-tabs');
+  const activeFolderId = renderFolderTabs(folderTabsEl, groups);
+  const visibleGroups = filterGroupsByFolder(groups, activeFolderId);
+
   listChats.innerHTML = '';
-  if (groups.length === 0) {
+  if (visibleGroups.length === 0) {
     const li = document.createElement('li');
     li.className = 'muted-small';
-    li.textContent = 'Aún no tienes chats activos.';
+    li.textContent =
+      groups.length === 0
+        ? 'Aún no tienes chats activos.'
+        : 'No hay chats en esta carpeta. Toca 📁 en cualquier chat para asignarlo.';
     listChats.appendChild(li);
   } else {
-    for (const grp of groups) {
+    for (const grp of visibleGroups) {
       const li = document.createElement('li');
       li.className = `list-card clickable ${grp.groupIdB64 === activeGroupIdB64 ? 'active' : ''}`;
       li.dataset.groupId = grp.groupIdB64;
@@ -318,10 +338,25 @@ function renderAll(): void {
       top.className = 'card-row';
       const name = document.createElement('strong');
       name.textContent = `PIN ${formatPin(grp.peerPin)}`;
+
+      const rightBox = document.createElement('div');
+      rightBox.className = 'pin-chat-card-right';
       const ep = document.createElement('span');
       ep.className = 'muted-small';
       ep.textContent = grp.active ? '' : 'removido';
-      top.append(name, ep);
+
+      const btnFolder = document.createElement('button');
+      btnFolder.type = 'button';
+      btnFolder.className = 'pin-chat-folder-btn';
+      btnFolder.textContent = '📁';
+      btnFolder.title = 'Asignar chat a carpeta';
+      btnFolder.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openAssignChatToFoldersModal(grp, formatPin(grp.peerPin));
+      });
+
+      rightBox.append(ep, btnFolder);
+      top.append(name, rightBox);
 
       const pendingForGrp = getPendingItemsForGroup(grp);
       const lastPending = pendingForGrp[pendingForGrp.length - 1];
@@ -1389,6 +1424,10 @@ async function syncNow(): Promise<void> {
               dirty = true;
               continue;
             }
+            if (outcome.senderPin === vault.pin && tryHandleIncomingPrefsSync(grp, parsed.text)) {
+              dirty = true;
+              continue;
+            }
             if (tryHandleIncomingMessageDelete(grp, outcome.senderPin, parsed.text)) {
               waAlerts.suppressAlertsTemporarily(2400);
               dirty = true;
@@ -2409,6 +2448,7 @@ function isInternalControlTextForHistory(rawText: string): boolean {
   if (
     rawText.includes('"__pin_alias_sync"') ||
     rawText.includes('"__pin_history_sync"') ||
+    rawText.includes('"__pin_prefs_sync"') ||
     rawText.includes('"__pin_msg_delete"') ||
     rawText.includes('"__pin_delete"')
   ) {
@@ -2666,6 +2706,73 @@ async function syncChatHistoryToOwnDevices(
   return { messagesSent, chunksSent };
 }
 /* === PIN_E2EE_HISTORY_SYNC_END === */
+
+/* === PIN_E2EE_PREFS_SYNC_START === */
+let pinPrefsSyncInFlight = false;
+
+applyThemePrefs(loadThemePrefs());
+
+document.getElementById('btn-open-appearance')?.addEventListener('click', () => {
+  openAppearanceModal();
+});
+
+window.addEventListener('pin:folders-changed', () => {
+  if (vault) renderAll();
+});
+
+async function syncPrefsWithOwnDevices(): Promise<void> {
+  if (!vault || pinPrefsSyncInFlight) return;
+  pinPrefsSyncInFlight = true;
+  try {
+    const devList = await api.listDevices(vault);
+    const activeSiblingIds = devList.devices
+      .filter((d) => !d.isCurrent && d.status === 'active')
+      .map((d) => d.deviceId);
+    if (activeSiblingIds.length === 0) return;
+
+    const selfGrp = await ensureSelfSyncGroup(activeSiblingIds);
+    if (!selfGrp) return;
+
+    const payload = JSON.stringify({
+      __pin_prefs_sync: 1,
+      updatedAt: Date.now(),
+      folders: loadFoldersState(),
+      theme: loadThemePrefs(),
+    });
+    await sendAliasSyncEnvelope(selfGrp, payload);
+  } catch (err) {
+    console.warn('Aviso sincronizando carpetas/tema E2EE:', err);
+  } finally {
+    pinPrefsSyncInFlight = false;
+  }
+}
+
+function tryHandleIncomingPrefsSync(grp: VaultGroup, rawText: string): boolean {
+  if (!vault || !rawText || !rawText.includes('"__pin_prefs_sync"')) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const rec = parsed as Record<string, unknown>;
+  if (rec['__pin_prefs_sync'] !== 1) return false;
+
+  grp.peerPin = vault.pin;
+  if (activeGroupIdB64 === grp.groupIdB64) {
+    activeGroupIdB64 = null;
+  }
+
+  if (rec['folders']) applySyncedFoldersState(rec['folders']);
+  if (rec['theme']) applySyncedThemePrefs(rec['theme']);
+  return true;
+}
+
+window.addEventListener('pin:prefs-updated', () => {
+  void syncPrefsWithOwnDevices();
+});
+/* === PIN_E2EE_PREFS_SYNC_END === */
 
 /* === PIN_WEBPUSH_CLIENT_START === */
 const PIN_NOTIF_PREF_KEY = 'pin_mls_notif_enabled_v1';
