@@ -3341,25 +3341,62 @@ button[aria-label*="audio" i] {
 }
 /* === PIN_MNEMONIC_WHITE_READABLE_END === */
 /* === PIN_PHASE1_SILENT_STYLE_START === */
-.pin-silent-toggle-btn {
-  min-width: 40px;
-  padding: 0 10px !important;
-  flex: 0 0 auto;
-  opacity: 0.72;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.1s ease;
-}
-
-.pin-silent-toggle-btn:hover {
-  opacity: 1;
-}
-
-.pin-silent-toggle-btn.is-active {
+#form-send-msg #btn-toggle-silent-msg,
+#btn-toggle-silent-msg.pin-silent-toggle-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  visibility: visible !important;
   opacity: 1 !important;
+  width: 42px !important;
+  min-width: 42px !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: #e2e8f0 !important;
+  border: 1.5px solid #64748b !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  font-size: 1.05rem !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+#form-send-msg #btn-toggle-silent-msg.is-active,
+#btn-toggle-silent-msg.pin-silent-toggle-btn.is-active {
   background: #4f46e5 !important;
   border-color: #6366f1 !important;
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.28);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.32) !important;
+}
+
+@media (max-width: 860px) {
+  body.pin-mobile-chat-open #form-send-msg,
+  #form-send-msg {
+    gap: 6px !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+
+  #form-send-msg #btn-attach-file,
+  #form-send-msg #btn-voice-record,
+  #form-send-msg #btn-toggle-silent-msg {
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+  }
+
+  #form-send-msg #btn-send-msg {
+    min-height: 38px !important;
+    padding: 0 12px !important;
+    font-size: 0.88rem !important;
+  }
 }
 
 .msg-bubble.pin-msg-silent {
