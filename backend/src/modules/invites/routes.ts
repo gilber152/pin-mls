@@ -81,6 +81,27 @@ export async function registerInviteRoutes(fastify: FastifyInstance): Promise<vo
         return reply.code(400).send({ error: 'INVALID_INVITE_CIPHERTEXT' });
       }
 
+      /* === PIN_INVITE_RATE_LIMIT_START === */
+      const rlMinKey = `rl:invite:min:${senderPin}`;
+      const rlHrKey = `rl:invite:hr:${senderPin}`;
+      const [rlMinCount, rlHrCount] = await Promise.all([
+        cmdRedis.incr(rlMinKey),
+        cmdRedis.incr(rlHrKey),
+      ]);
+      if (rlMinCount === 1 || (await cmdRedis.ttl(rlMinKey)) < 0) {
+        await cmdRedis.expire(rlMinKey, 60);
+      }
+      if (rlHrCount === 1 || (await cmdRedis.ttl(rlHrKey)) < 0) {
+        await cmdRedis.expire(rlHrKey, 3600);
+      }
+      if (rlMinCount > 10 || rlHrCount > 40) {
+        return reply.code(429).send({
+          error: 'INVITE_RATE_LIMITED',
+          retryAfterSec: rlMinCount > 10 ? 60 : 3600,
+        });
+      }
+      /* === PIN_INVITE_RATE_LIMIT_END === */
+
       const pow = await verifyAndBurnPowSolution({
         expectedAction: 2,
         subjectBytes: Buffer.from(targetPin, 'ascii'),
