@@ -20,6 +20,7 @@ import { registerSafeRoutes } from './modules/safe/routes.js';
 import { registerPushRoutes } from './modules/push/routes.js';
 import { registerMediaRoutes } from './modules/media/routes.js';
 import { registerScheduledRoutes } from './modules/scheduled/routes.js';
+import { registerCloudVaultRoutes } from './modules/cloud/routes.js';
 import { attachWsGateway } from './modules/ws/gateway.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -99,6 +100,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerPushRoutes(app);
   await registerMediaRoutes(app);
   await registerScheduledRoutes(app);
+  await registerCloudVaultRoutes(app);
 
   await attachWsGateway(app);
 

@@ -17,6 +17,13 @@ import { ensureWebPushSubscribed, registerAppServiceWorker, unsubscribeWebPush }
 import { applyWhatsAppLayoutClasses, waAlerts } from './ui/whatsappAndAlerts.js';
 import type { VaultGroup, VaultState } from './types.js';
 import {
+  deleteCloudVaultRemote,
+  downloadAndRestoreCloudVault,
+  isCloudAutoSyncEnabled,
+  openCloudVaultModal,
+  uploadCloudVaultSnapshot,
+} from './storage/cloudVault.js';
+import {
   openScheduleMessageModal,
   rememberScheduledPreview,
   type ServerScheduledItem,
@@ -1691,6 +1698,12 @@ btnSafeRestore.addEventListener('click', async () => {
       vault.contacts = summary.mergedContacts;
       /* PIN_SAFE_RESTORE_ALIASES */ await hydrateLocalAliasesFromVaultContacts(vault);
       vault.safeBackupRevision = summary.restoredRevision;
+      try {
+        safeStatus.textContent = 'Descargando historial, carpetas y tema desde la Nube Cifrada...';
+        await downloadAndRestoreCloudVault(vault, api);
+      } catch (cloudErr) {
+        console.warn('Aviso restaurando Cloud Vault:', cloudErr);
+      }
       await saveVault(vault);
       safeDialog.close();
       showChatView();
@@ -2857,6 +2870,74 @@ window.addEventListener('pin:prefs-updated', () => {
   void syncPrefsWithOwnDevices();
 });
 /* === PIN_E2EE_PREFS_SYNC_END === */
+
+/* === PIN_ZK_CLOUD_VAULT_START === */
+let cloudAutoSyncTimer: number | null = null;
+let cloudSyncInFlight = false;
+
+function scheduleCloudVaultAutoSync(delayMs = 8000): void {
+  if (!vault || !isCloudAutoSyncEnabled()) return;
+  if (cloudAutoSyncTimer !== null) window.clearTimeout(cloudAutoSyncTimer);
+  cloudAutoSyncTimer = window.setTimeout(() => {
+    cloudAutoSyncTimer = null;
+    if (!vault || !isCloudAutoSyncEnabled() || cloudSyncInFlight) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    cloudSyncInFlight = true;
+    void uploadCloudVaultSnapshot(vault, api)
+      .catch((err) => {
+        console.warn('Aviso auto-sync Nube Cifrada:', err);
+      })
+      .finally(() => {
+        cloudSyncInFlight = false;
+      });
+  }, delayMs);
+}
+
+window.addEventListener('pin:prefs-updated', () => {
+  scheduleCloudVaultAutoSync(4000);
+});
+
+window.addEventListener('pin:folders-changed', () => {
+  scheduleCloudVaultAutoSync(5000);
+});
+
+document.getElementById('btn-open-cloud-vault')?.addEventListener('click', () => {
+  if (!vault) {
+    setGlobalStatus('Inicia sesión primero para administrar tu Nube Cifrada.');
+    return;
+  }
+  openCloudVaultModal({
+    onUploadNow: async () => {
+      if (!vault) throw new Error('Sin bóveda activa');
+      const out = await uploadCloudVaultSnapshot(vault, api);
+      setGlobalStatus('Nube cifrada actualizada.');
+      return out;
+    },
+    onRestoreNow: async () => {
+      if (!vault) throw new Error('Sin bóveda activa');
+      const out = await downloadAndRestoreCloudVault(vault, api);
+      if (out.found) {
+        await saveVault(vault);
+        renderAll();
+        setGlobalStatus(`Nube restaurada: ${out.chatsRestored} chats y ${out.messagesRestored} mensajes.`);
+      }
+      return out;
+    },
+    onDeleteRemote: async () => {
+      if (!vault) throw new Error('Sin bóveda activa');
+      await deleteCloudVaultRemote(vault, api);
+      setGlobalStatus('Copia cifrada eliminada de la nube.');
+    },
+  });
+});
+
+// Respaldo periódico silencioso cada 3 minutos si hay sesión activa
+window.setInterval(() => {
+  if (vault && isCloudAutoSyncEnabled() && !cloudSyncInFlight && navigator.onLine) {
+    scheduleCloudVaultAutoSync(1000);
+  }
+}, 180_000);
+/* === PIN_ZK_CLOUD_VAULT_END === */
 
 /* === PIN_WEBPUSH_CLIENT_START === */
 const PIN_NOTIF_PREF_KEY = 'pin_mls_notif_enabled_v1';
