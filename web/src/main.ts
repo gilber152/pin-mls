@@ -701,7 +701,22 @@ async function renderDevicesList(): Promise<DevicesListResponse | null> {
         btnSyncChats.className = 'btn-secondary';
         btnSyncChats.textContent = 'Sincronizar chats';
         btnSyncChats.onclick = () => {
-          void syncSiblingDeviceIntoAllGroups(d.deviceId, (m) => { devicesStatus.textContent = m; });
+          if (btnSyncChats.dataset.busy === '1') return;
+          btnSyncChats.dataset.busy = '1';
+          const prevLabel = btnSyncChats.textContent || 'Sincronizar chats';
+          btnSyncChats.textContent = 'Sincronizando…';
+          void syncSiblingDeviceIntoAllGroups(
+            d.deviceId,
+            (m) => { devicesStatus.textContent = m; },
+            3,
+          )
+            .catch((err) => {
+              devicesStatus.textContent = `Error sincronizando chats: ${(err as Error).message}`;
+            })
+            .finally(() => {
+              btnSyncChats.dataset.busy = '0';
+              btnSyncChats.textContent = prevLabel;
+            });
         };
 
         const btnRevoke = document.createElement('button');
@@ -741,81 +756,165 @@ async function openDevicesModal(): Promise<void> {
 async function syncSiblingDeviceIntoAllGroups(
   targetDeviceId: string,
   onProgress: (msg: string) => void,
-  maxWaitAttempts = 1,
+  maxWaitAttempts = 3,
 ): Promise<number> {
   if (!vault) return 0;
-  const groupIds = Object.keys(vault.groups);
-  if (groupIds.length === 0) {
+
+  const activeGroupIds = Object.keys(vault.groups).filter((gid) => Boolean(vault?.groups[gid]?.active));
+  if (activeGroupIds.length === 0) {
     onProgress('No tienes chats activos aún para sincronizar con ese dispositivo.');
     return 0;
   }
 
+  // Procesar primero los chats con contactos y al final el canal interno entre dispositivos propios
+  activeGroupIds.sort((a, b) => {
+    const selfA = isSelfSyncGroup(vault?.groups[a], vault?.pin ?? '') ? 1 : 0;
+    const selfB = isSelfSyncGroup(vault?.groups[b], vault?.pin ?? '') ? 1 : 0;
+    return selfA - selfB;
+  });
+
   let syncedCount = 0;
-  for (const gid of groupIds) {
+  let skippedCount = 0;
+  let failedCount = 0;
+  let outOfKeyPackages = false;
+
+  for (const gid of activeGroupIds) {
+    const currentGrp = vault.groups[gid];
+    if (!currentGrp || !currentGrp.active) continue;
+
     let kp: { kpRef: string; kpRaw: string } | null = null;
-    for (let attempt = 1; attempt <= maxWaitAttempts; attempt += 1) {
-      try {
-        kp = await api.selfClaimKeyPackage(vault, targetDeviceId);
+    try {
+      for (let attempt = 1; attempt <= maxWaitAttempts; attempt += 1) {
+        try {
+          kp = await api.selfClaimKeyPackage(vault, targetDeviceId);
+          break;
+        } catch (err) {
+          const msg = (err as Error).message;
+          if (attempt < maxWaitAttempts && msg.includes('404')) {
+            onProgress(`Esperando KeyPackages OpenMLS del dispositivo destino (${attempt}/${maxWaitAttempts})...`);
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          throw err;
+        }
+      }
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg.includes('404')) {
+        outOfKeyPackages = true;
         break;
-      } catch (err) {
-        const msg = (err as Error).message;
-        if (attempt < maxWaitAttempts && msg.includes('404')) {
-          onProgress(`Esperando KeyPackages OpenMLS del nuevo dispositivo (${attempt}/${maxWaitAttempts})...`);
-          await new Promise((r) => setTimeout(r, 2000));
+      }
+      failedCount += 1;
+      console.warn('[sync-sibling] Error reclamando KeyPackage para grupo', gid, err);
+      continue;
+    }
+
+    if (!kp) {
+      failedCount += 1;
+      continue;
+    }
+
+    try {
+      for (let retry = 0; retry < 2; retry += 1) {
+        const grp = vault.groups[gid];
+        if (!grp || !grp.active) break;
+
+        const label = isSelfSyncGroup(grp, vault.pin)
+          ? 'canal interno de dispositivos'
+          : formatPin(grp.peerPin);
+        onProgress(`Sincronizando grupo OpenMLS (${label})...`);
+
+        const prep = await worker.mlsPrepareAddMember(grp.groupIdB64, kp.kpRaw);
+        vault.mlsStorageJson = prep.storageJson;
+
+        const res = await api.authedFetch(vault, `/v1/groups/${grp.groupIdB64Url}/commits`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            expectedBaseEpoch: prep.baseEpoch,
+            clientMsgId: crypto.randomUUID(),
+            commitRaw: prep.commitRawB64,
+            welcomeRaw: prep.welcomeRawB64,
+            addedDevices: [targetDeviceId],
+            addedKpRefs: [kp.kpRef],
+            removedDevices: [],
+          }),
+        });
+
+        if (res.status === 409 && retry === 0) {
+          await handleCommitConflict409(grp, res);
           continue;
         }
-        throw err;
+        if (!res.ok) {
+          const cleared = await worker.mlsClearPendingCommit(grp.groupIdB64);
+          vault.mlsStorageJson = cleared.storageJson;
+          await saveVault(vault);
+          const txt = await res.text().catch(() => '');
+          throw new Error(`Fallo Commit add (${res.status}): ${txt.slice(0, 140)}`);
+        }
+
+        const data = (await res.json()) as { confirmedCommitSeq: number; newEpoch: number };
+        const confirmed = await worker.mlsConfirmPendingCommit(grp.groupIdB64);
+        vault.mlsStorageJson = confirmed.storageJson;
+        grp.epoch = confirmed.epoch;
+        grp.lastSeq = Math.max(grp.lastSeq, data.confirmedCommitSeq);
+        syncedCount += 1;
+        break;
       }
-    }
-    if (!kp) continue;
-
-    for (let retry = 0; retry < 2; retry += 1) {
-      const grp = vault.groups[gid];
-      if (!grp || !grp.active) break;
-
-      onProgress(`Ejecutando add_members TreeKEM para ${formatPin(grp.peerPin)}...`);
-      const prep = await worker.mlsPrepareAddMember(grp.groupIdB64, kp.kpRaw);
-      vault.mlsStorageJson = prep.storageJson;
-
-      const res = await api.authedFetch(vault, `/v1/groups/${grp.groupIdB64Url}/commits`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expectedBaseEpoch: prep.baseEpoch,
-          clientMsgId: crypto.randomUUID(),
-          commitRaw: prep.commitRawB64,
-          welcomeRaw: prep.welcomeRawB64,
-          addedDevices: [targetDeviceId],
-          addedKpRefs: [kp.kpRef],
-          removedDevices: [],
-        }),
-      });
-
-      if (res.status === 409 && retry === 0) {
-        await handleCommitConflict409(grp, res);
-        continue;
-      }
-      if (!res.ok) {
-        const cleared = await worker.mlsClearPendingCommit(grp.groupIdB64);
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      try {
+        const cleared = await worker.mlsClearPendingCommit(gid);
         vault.mlsStorageJson = cleared.storageJson;
-        await saveVault(vault);
-        const txt = await res.text().catch(() => '');
-        throw new Error(`Fallo Commit add (${res.status}): ${txt.slice(0, 140)}`);
+      } catch {
+        // Ignorado si no había commit pendiente
       }
-
-      const data = (await res.json()) as { confirmedCommitSeq: number; newEpoch: number };
-      const confirmed = await worker.mlsConfirmPendingCommit(grp.groupIdB64);
-      vault.mlsStorageJson = confirmed.storageJson;
-      grp.epoch = confirmed.epoch;
-      grp.lastSeq = Math.max(grp.lastSeq, data.confirmedCommitSeq);
-      syncedCount += 1;
-      break;
+      if (/duplicate|already|same leaf|credential/i.test(msg)) {
+        skippedCount += 1;
+      } else {
+        failedCount += 1;
+        console.warn('[sync-sibling] Falló sincronización de grupo', gid, err);
+      }
     }
   }
 
   await saveVault(vault);
   renderAll();
-  onProgress(`Sincronizados ${syncedCount} chat(s) OpenMLS con el dispositivo ${targetDeviceId.slice(0, 8)}.`);
+
+  if (outOfKeyPackages && syncedCount === 0) {
+    onProgress(
+      'El dispositivo destino no tiene KeyPackages disponibles. Ábrelo, pulsa «Sincronizar» allí y reintenta.',
+    );
+    return 0;
+  }
+
+  // Asegurar canal interno de dispositivos, enviar alias y transferir historial reciente E2EE
+  let historySummary = { messagesSent: 0, chunksSent: 0 };
+  try {
+    onProgress('Sincronizando alias y contactos E2EE con tus dispositivos...');
+    await syncAliasesWithOwnDevicesIfNeeded(true);
+    historySummary = await syncChatHistoryToOwnDevices(targetDeviceId, onProgress);
+  } catch (err) {
+    console.warn('[sync-sibling] Error en transferencia de alias/historial:', err);
+  }
+
+  const parts: string[] = [
+    `${syncedCount} grupo(s) OpenMLS sincronizados`,
+  ];
+  if (historySummary.messagesSent > 0) {
+    parts.push(`${historySummary.messagesSent} mensaje(s) de historial enviados`);
+  }
+  if (skippedCount > 0) {
+    parts.push(`${skippedCount} ya existían`);
+  }
+  if (failedCount > 0) {
+    parts.push(`${failedCount} con error`);
+  }
+  if (outOfKeyPackages) {
+    parts.push('faltaron KeyPackages en destino (pulsa «Sincronizar» allí y repite si faltó algún chat)');
+  }
+
+  onProgress(`Listo (${targetDeviceId.slice(0, 8)}): ${parts.join(' · ')}. Ahora pulsa «Sincronizar» en el otro dispositivo.`);
   return syncedCount;
 }
 
@@ -1273,6 +1372,10 @@ async function syncNow(): Promise<void> {
               dirty = true;
               continue;
             }
+            if (outcome.senderPin === vault.pin && tryHandleIncomingHistorySync(grp, parsed.text)) {
+              dirty = true;
+              continue;
+            }
             if (tryHandleIncomingMessageDelete(grp, outcome.senderPin, parsed.text)) {
               dirty = true;
               continue;
@@ -1327,6 +1430,10 @@ async function syncNow(): Promise<void> {
       await saveVault(vault);
     }
 
+    if (flushPendingHistoryIntoVault()) {
+      await saveVault(vault);
+      renderAll();
+    }
     void syncAliasesWithOwnDevicesIfNeeded();
     /* PIN_WEBPUSH_AUTOSYNC */ void ensureWebPushAutoSync();
   } catch (err) {
@@ -1523,7 +1630,7 @@ btnSafeRestore.addEventListener('click', async () => {
       await saveVault(vault);
       safeDialog.close();
       showChatView();
-      setGlobalStatus(`Cuenta ${formatPin(vault.pin)} restaurada en OpenMLS (rev #${summary.restoredRevision}).`);
+      setGlobalStatus(`Cuenta ${formatPin(vault.pin)} restaurada (rev #${summary.restoredRevision}). Para traer tus chats e historial, abre tu dispositivo anterior → Dispositivos → «Sincronizar chats».`);
       void connectWebSocket();
       void syncNow();
     } else {
@@ -2224,6 +2331,290 @@ window.addEventListener('pin:aliases-updated', (ev: Event) => {
   void syncAliasesWithOwnDevicesIfNeeded(true, removedPins);
 });
 /* === PIN_E2EE_ALIAS_SYNC_END === */
+
+/* === PIN_E2EE_HISTORY_SYNC_START === */
+const PIN_PENDING_HISTORY_KEY = 'pin_mls_pending_history_v1';
+const PIN_HISTORY_MAX_MSGS_PER_GROUP = 150;
+const PIN_HISTORY_MAX_CHUNK_CHARS = 15500;
+const PIN_HISTORY_MAX_SINGLE_MSG_CHARS = 14000;
+
+interface SyncedHistoryItem {
+  groupSeq: number;
+  senderPin: string;
+  senderDeviceId: string;
+  text: string;
+  sentAtMs: number;
+}
+
+interface SyncedHistoryBatch {
+  groupIdB64: string;
+  peerPin: string;
+  messages: SyncedHistoryItem[];
+}
+
+function isInternalControlTextForHistory(rawText: string): boolean {
+  if (!rawText) return true;
+  if (isVoiceCallSignalText(rawText)) return true;
+  if (
+    rawText.includes('"__pin_alias_sync"') ||
+    rawText.includes('"__pin_history_sync"') ||
+    rawText.includes('"__pin_msg_delete"') ||
+    rawText.includes('"__pin_delete"')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function loadPendingHistoryBatches(): SyncedHistoryBatch[] {
+  try {
+    const raw = window.localStorage.getItem(PIN_PENDING_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SyncedHistoryBatch[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingHistoryBatches(batches: SyncedHistoryBatch[]): void {
+  try {
+    if (batches.length === 0) {
+      window.localStorage.removeItem(PIN_PENDING_HISTORY_KEY);
+    } else {
+      window.localStorage.setItem(PIN_PENDING_HISTORY_KEY, JSON.stringify(batches.slice(-40)));
+    }
+  } catch {
+    // Ignorado si cuota llena
+  }
+}
+
+function mergeHistoryItemsIntoGroup(
+  targetGrp: VaultGroup,
+  batchGroupIdB64: string,
+  items: SyncedHistoryItem[],
+  ownPin: string,
+): number {
+  const ownCompact = normalizePinCompactSync(ownPin);
+  const sameGroupId = targetGrp.groupIdB64 === batchGroupIdB64;
+  let added = 0;
+
+  for (const item of items) {
+    const senderCompact = normalizePinCompactSync(item.senderPin || '');
+    const duplicate = targetGrp.messages.some((existing) => {
+      if (sameGroupId && item.groupSeq > 0 && existing.groupSeq === item.groupSeq) {
+        return true;
+      }
+      return (
+        existing.sentAtMs === item.sentAtMs &&
+        normalizePinCompactSync(existing.senderPin || '') === senderCompact &&
+        existing.text === item.text
+      );
+    });
+    if (duplicate) continue;
+
+    targetGrp.messages.push({
+      groupSeq: sameGroupId ? item.groupSeq : 0,
+      senderPin: item.senderPin,
+      senderDeviceId: item.senderDeviceId,
+      text: item.text,
+      sentAtMs: item.sentAtMs,
+      mine: Boolean(ownCompact && senderCompact === ownCompact),
+    });
+    added += 1;
+  }
+
+  if (added > 0) {
+    targetGrp.messages.sort((a, b) => (a.sentAtMs - b.sentAtMs) || (a.groupSeq - b.groupSeq));
+  }
+  return added;
+}
+
+function findTargetGroupForHistoryBatch(batch: SyncedHistoryBatch): VaultGroup | null {
+  if (!vault) return null;
+  if (batch.groupIdB64 && vault.groups[batch.groupIdB64]) {
+    return vault.groups[batch.groupIdB64] ?? null;
+  }
+  const peerCompact = normalizePinCompactSync(batch.peerPin || '');
+  if (!peerCompact) return null;
+
+  const candidates = Object.values(vault.groups)
+    .filter((g) => !isSelfSyncGroup(g, vault!.pin) && normalizePinCompactSync(g.peerPin) === peerCompact)
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.epoch - a.epoch || b.lastSeq - a.lastSeq);
+  return candidates[0] ?? null;
+}
+
+function flushPendingHistoryIntoVault(): boolean {
+  if (!vault) return false;
+  const pending = loadPendingHistoryBatches();
+  if (pending.length === 0) return false;
+
+  const remaining: SyncedHistoryBatch[] = [];
+  let changed = false;
+
+  for (const batch of pending) {
+    const target = findTargetGroupForHistoryBatch(batch);
+    if (target) {
+      if (mergeHistoryItemsIntoGroup(target, batch.groupIdB64, batch.messages, vault.pin) > 0) {
+        changed = true;
+      }
+    } else {
+      remaining.push(batch);
+    }
+  }
+
+  if (remaining.length !== pending.length) {
+    savePendingHistoryBatches(remaining);
+  }
+  return changed;
+}
+
+function tryHandleIncomingHistorySync(grp: VaultGroup, rawText: string): boolean {
+  if (!vault || !rawText || !rawText.includes('"__pin_history_sync"')) return false;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+
+  const rec = parsed as Record<string, unknown>;
+  if (rec['__pin_history_sync'] !== 1) return false;
+
+  // Marcar grupo definitivamente como canal oculto entre dispositivos propios
+  grp.peerPin = vault.pin;
+  if (activeGroupIdB64 === grp.groupIdB64) {
+    activeGroupIdB64 = null;
+  }
+
+  const groupIdB64 = typeof rec['groupIdB64'] === 'string' ? rec['groupIdB64'] : '';
+  const peerPin = typeof rec['peerPin'] === 'string' ? rec['peerPin'] : '';
+  const rawMsgs = Array.isArray(rec['messages']) ? rec['messages'] : [];
+
+  const cleanItems: SyncedHistoryItem[] = [];
+  for (const entry of rawMsgs) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const m = entry as Record<string, unknown>;
+    const text = typeof m['t'] === 'string' ? m['t'] : typeof m['text'] === 'string' ? m['text'] : '';
+    const senderPin =
+      typeof m['p'] === 'string' ? m['p'] : typeof m['senderPin'] === 'string' ? m['senderPin'] : '';
+    const senderDeviceId =
+      typeof m['d'] === 'string'
+        ? m['d']
+        : typeof m['senderDeviceId'] === 'string'
+          ? m['senderDeviceId']
+          : '';
+    const sentAtMs =
+      typeof m['ts'] === 'number' && Number.isFinite(m['ts'])
+        ? m['ts']
+        : typeof m['sentAtMs'] === 'number' && Number.isFinite(m['sentAtMs'])
+          ? m['sentAtMs']
+          : Date.now();
+    const groupSeq =
+      typeof m['s'] === 'number' && Number.isFinite(m['s'])
+        ? m['s']
+        : typeof m['groupSeq'] === 'number' && Number.isFinite(m['groupSeq'])
+          ? m['groupSeq']
+          : 0;
+
+    if (!text || !senderPin || isInternalControlTextForHistory(text)) continue;
+    cleanItems.push({ groupSeq, senderPin, senderDeviceId, text, sentAtMs });
+  }
+
+  if (cleanItems.length === 0) return true;
+
+  const batch: SyncedHistoryBatch = { groupIdB64, peerPin, messages: cleanItems };
+  const target = findTargetGroupForHistoryBatch(batch);
+
+  if (target) {
+    mergeHistoryItemsIntoGroup(target, batch.groupIdB64, batch.messages, vault.pin);
+  } else {
+    const pending = loadPendingHistoryBatches();
+    pending.push(batch);
+    savePendingHistoryBatches(pending);
+  }
+
+  return true;
+}
+
+async function syncChatHistoryToOwnDevices(
+  targetDeviceId: string,
+  onProgress: (msg: string) => void,
+): Promise<{ messagesSent: number; chunksSent: number }> {
+  if (!vault) return { messagesSent: 0, chunksSent: 0 };
+
+  const devList = await api.listDevices(vault);
+  const activeSiblingIds = devList.devices
+    .filter((d) => !d.isCurrent && d.status === 'active')
+    .map((d) => d.deviceId);
+
+  if (targetDeviceId && !activeSiblingIds.includes(targetDeviceId)) {
+    activeSiblingIds.unshift(targetDeviceId);
+  }
+  if (activeSiblingIds.length === 0) return { messagesSent: 0, chunksSent: 0 };
+
+  const selfGrp = await ensureSelfSyncGroup(activeSiblingIds);
+  if (!selfGrp) return { messagesSent: 0, chunksSent: 0 };
+
+  const chatGroups = Object.values(vault.groups).filter(
+    (g) => !isSelfSyncGroup(g, vault!.pin) && Array.isArray(g.messages) && g.messages.length > 0,
+  );
+
+  let messagesSent = 0;
+  let chunksSent = 0;
+
+  for (const grp of chatGroups) {
+    const filtered = grp.messages
+      .filter((m) => !isInternalControlTextForHistory(m.text) && m.text.length <= PIN_HISTORY_MAX_SINGLE_MSG_CHARS)
+      .slice(-PIN_HISTORY_MAX_MSGS_PER_GROUP);
+
+    if (filtered.length === 0) continue;
+
+    let chunk: Array<{ s: number; p: string; d: string; ts: number; t: string }> = [];
+    let chunkSize = 180;
+
+    const flushChunk = async () => {
+      if (chunk.length === 0) return;
+      const envelope = JSON.stringify({
+        __pin_history_sync: 1,
+        groupIdB64: grp.groupIdB64,
+        peerPin: grp.peerPin,
+        messages: chunk,
+      });
+      onProgress(`Enviando historial E2EE de ${formatPin(grp.peerPin)} (${messagesSent + chunk.length} msgs)...`);
+      const ok = await sendAliasSyncEnvelope(selfGrp, envelope);
+      if (ok) {
+        messagesSent += chunk.length;
+        chunksSent += 1;
+      }
+      chunk = [];
+      chunkSize = 180;
+    };
+
+    for (const m of filtered) {
+      const compactItem = {
+        s: m.groupSeq,
+        p: m.senderPin,
+        d: m.senderDeviceId,
+        ts: m.sentAtMs,
+        t: m.text,
+      };
+      const itemSize = JSON.stringify(compactItem).length + 2;
+      if (chunk.length > 0 && chunkSize + itemSize > PIN_HISTORY_MAX_CHUNK_CHARS) {
+        await flushChunk();
+      }
+      chunk.push(compactItem);
+      chunkSize += itemSize;
+    }
+
+    await flushChunk();
+  }
+
+  return { messagesSent, chunksSent };
+}
+/* === PIN_E2EE_HISTORY_SYNC_END === */
 
 /* === PIN_WEBPUSH_CLIENT_START === */
 const PIN_NOTIF_PREF_KEY = 'pin_mls_notif_enabled_v1';
