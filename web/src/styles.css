@@ -3226,3 +3226,64 @@ button[aria-label*="audio" i] {
   -webkit-text-fill-color: #93c5fd !important;
 }
 /* === PIN_PWA_INSTALL_STYLE_END === */
+/* === PIN_OFFLINE_LITE_STYLE_START === */
+.lite-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lite-badge[hidden] {
+  display: none !important;
+}
+
+#btn-toggle-lite-mode.is-active {
+  background: #d97706 !important;
+  border-color: #f59e0b !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+.msg-bubble.pin-msg-pending {
+  opacity: 0.88;
+  border: 1px dashed #60a5fa !important;
+}
+
+.pin-pending-meta {
+  color: #1e3a8a !important;
+  font-weight: 600;
+}
+
+.pin-pending-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  justify-content: flex-end;
+}
+
+.pin-pending-btn {
+  padding: 4px 9px !important;
+  min-height: 28px !important;
+  border-radius: 8px !important;
+  border: 1px solid #1d4ed8 !important;
+  background: #1d4ed8 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+}
+
+.pin-pending-btn.is-cancel {
+  background: #475569 !important;
+  border-color: #64748b !important;
+}
+/* === PIN_OFFLINE_LITE_STYLE_END === */

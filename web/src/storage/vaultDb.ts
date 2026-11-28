@@ -155,6 +155,7 @@ export async function saveVault(state: VaultState): Promise<void> {
 
 export async function wipeVault(): Promise<void> {
   clearArchivedPinHistory();
+  try { indexedDB.deleteDatabase('pin_mls_outbox_v1'); } catch { /* ignorado */ }
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');

@@ -1,3 +1,14 @@
+import {
+  loadOutboxItems,
+  putOutboxItem,
+  deleteOutboxItem,
+  type OutboxItem,
+} from './storage/outboxDb.js';
+import {
+  isUltraLiteModeEnabled,
+  toggleUltraLiteMode,
+  isSlowNetworkDetected,
+} from './net/liteMode.js';
 import { installPwaInstallButton } from './ui/pwaInstall.js';
 import { installAndroidNativeBridge } from './native/androidBridge.js';
 import { setMediaAuthProvider } from './net/e2eeMedia.js';
@@ -273,8 +284,16 @@ function renderAll(): void {
 
   /* PIN_CONSOLIDATE_BEFORE_RENDER */ consolidateVaultGroupsByPin(vault);
   const groups = Object.values(vault.groups).filter((g) => !isSelfSyncGroup(g, vault!.pin)).sort((a, b) => {
-    const aTime = a.messages[a.messages.length - 1]?.sentAtMs ?? 0;
-    const bTime = b.messages[b.messages.length - 1]?.sentAtMs ?? 0;
+    const aPending = getPendingItemsForGroup(a);
+    const bPending = getPendingItemsForGroup(b);
+    const aTime = Math.max(
+      a.messages[a.messages.length - 1]?.sentAtMs ?? 0,
+      aPending[aPending.length - 1]?.createdAtMs ?? 0,
+    );
+    const bTime = Math.max(
+      b.messages[b.messages.length - 1]?.sentAtMs ?? 0,
+      bPending[bPending.length - 1]?.createdAtMs ?? 0,
+    );
     return bTime - aTime;
   });
 
@@ -304,10 +323,16 @@ function renderAll(): void {
       ep.textContent = grp.active ? '' : 'removido';
       top.append(name, ep);
 
+      const pendingForGrp = getPendingItemsForGroup(grp);
+      const lastPending = pendingForGrp[pendingForGrp.length - 1];
       const last = grp.messages[grp.messages.length - 1];
       const preview = document.createElement('p');
       preview.className = 'muted-small';
-      preview.textContent = last ? `${last.mine ? 'Tú: ' : ''}${last.text}` : 'Chat MLS listo · envía un mensaje';
+      if (lastPending) {
+        preview.textContent = `⏳ ${pendingForGrp.length} pendiente${pendingForGrp.length > 1 ? 's' : ''} · ${formatPendingPreviewText(lastPending.displayText)}`;
+      } else {
+        preview.textContent = last ? `${last.mine ? 'Tú: ' : ''}${last.text}` : 'Chat MLS listo · envía un mensaje';
+      }
 
       li.append(top, preview);
       listChats.appendChild(li);
@@ -349,6 +374,54 @@ function renderAll(): void {
     bubble.append(body, meta);
     messagesList.appendChild(bubble);
   }
+
+  for (const item of getPendingItemsForGroup(activeGrp)) {
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble mine pin-msg-pending';
+    bubble.dataset.pendingId = item.clientMsgId;
+    bubble.dataset.mine = '1';
+    bubble.dataset.peerPin = formatPin(activeGrp.peerPin);
+    bubble.dataset.groupId = activeGrp.groupIdB64;
+
+    const body = document.createElement('div');
+    body.textContent = item.displayText;
+
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta pin-pending-meta';
+    const timeStr = new Date(item.createdAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const statusLabel = item.lastError
+      ? item.lastError
+      : navigator.onLine
+        ? 'Enviando…'
+        : 'Sin señal · en cola';
+    meta.textContent = `Tú · ${timeStr} · ⏳ ${statusLabel}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'pin-pending-actions';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'pin-pending-btn';
+    retryBtn.textContent = '↻ Reintentar';
+    retryBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void flushOutbox(true);
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'pin-pending-btn is-cancel';
+    cancelBtn.textContent = '✕ Cancelar';
+    cancelBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void cancelPendingOutboxItem(item.clientMsgId);
+    });
+
+    actions.append(retryBtn, cancelBtn);
+    bubble.append(body, meta, actions);
+    messagesList.appendChild(bubble);
+  }
+
   messagesList.scrollTop = messagesList.scrollHeight;
 }
 
@@ -1280,62 +1353,40 @@ async function sendMessage(text: string): Promise<void> {
   const clean = text.trim();
   if (!clean) return;
 
-  for (let retry = 0; retry < 2; retry += 1) {
-    const sentAtMs = Date.now();
-    const enc = await worker.mlsEncryptMessage(
-      grp.groupIdB64,
-      /* PIN-STEP2-STEP3-SEND-HOOK */(() => {
-      const w = window as unknown as {
-        __pinStep2?: { wrapOutgoingText?: (t: string) => string };
-        __pinStep3?: { getPendingAttachment?: () => unknown };
-      };
-      const wrappedText = w.__pinStep2?.wrapOutgoingText ? w.__pinStep2.wrapOutgoingText(clean) : clean;
-      const att = w.__pinStep3?.getPendingAttachment?.() ?? null;
-      return JSON.stringify({
-        text: wrappedText,
-        sentAtMs,
-        ...(att ? { attachment: att } : {}),
-      });
-    })(),
-    );
-    vault.mlsStorageJson = enc.storageJson;
-    await saveVault(vault);
+  const w = window as unknown as {
+    __pinStep2?: { wrapOutgoingText?: (t: string) => string };
+    __pinStep3?: { getPendingAttachment?: () => unknown; clearPendingAttachment?: () => void };
+  };
+  const wrappedText = w.__pinStep2?.wrapOutgoingText ? w.__pinStep2.wrapOutgoingText(clean) : clean;
+  const att = w.__pinStep3?.getPendingAttachment?.() ?? null;
+  w.__pinStep3?.clearPendingAttachment?.();
 
-    const res = await api.authedFetch(vault, `/v1/groups/${grp.groupIdB64Url}/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        msgType: 'application',
-        epoch: enc.epoch,
-        clientMsgId: crypto.randomUUID(),
-        ciphertext: enc.ciphertextB64,
-      }),
-    });
+  const item: OutboxItem = {
+    clientMsgId: crypto.randomUUID(),
+    groupIdB64: grp.groupIdB64,
+    peerPin: grp.peerPin,
+    displayText: clean,
+    wireText: wrappedText,
+    ...(att ? { attachment: att } : {}),
+    createdAtMs: Date.now(),
+    attempts: 0,
+    ...(typeof navigator !== 'undefined' && !navigator.onLine
+      ? { lastError: 'Sin señal · en cola' }
+      : {}),
+  };
 
-    if (res.status === 409 && retry === 0) {
-      await syncNow();
-      continue;
-    }
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}: ${txt.slice(0, 140)}`);
-    }
+  await putOutboxItem(item);
+  pendingOutbox.push(item);
+  pendingOutbox.sort((a, b) => a.createdAtMs - b.createdAtMs);
+  renderAll();
 
-    const resp = (await res.json()) as { groupSeq: number };
-    grp.messages.push({
-      groupSeq: resp.groupSeq,
-      senderPin: vault.pin,
-      senderDeviceId: vault.deviceId,
-      text: clean,
-      sentAtMs,
-      mine: true,
-    });
-    /* PIN-STEP3-CLEAR-ATTACH */ (window as unknown as { __pinStep3?: { clearPendingAttachment?: () => void } }).__pinStep3?.clearPendingAttachment?.();
-    grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
-    await saveVault(vault);
-    renderAll();
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    setGlobalStatus('Sin señal: mensaje guardado en cola offline. Se enviará al reconectar.');
+    scheduleOutboxRetry();
     return;
   }
+
+  await flushOutbox(false);
 }
 
 async function connectWebSocket(): Promise<void> {
@@ -1657,6 +1708,7 @@ async function bootstrap(): Promise<void> {
   }
 
   vault = loaded;
+  await hydrateOutboxState();
   showChatView();
 
   // Migración limpia si existía una bóveda del Bloque 2A sin estado OpenMLS
@@ -2450,3 +2502,353 @@ window.addEventListener('pin:delete-message', (ev: Event) => {
 installAndroidNativeBridge();
 
 installPwaInstallButton();
+
+/* === PIN_OFFLINE_OUTBOX_AND_LITE_START === */
+let pendingOutbox: OutboxItem[] = [];
+let outboxFlushInFlight = false;
+let outboxRetryTimer: number | null = null;
+
+function normPinForOutbox(pin: string): string {
+  return pin.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function getPendingItemsForGroup(grp: VaultGroup): OutboxItem[] {
+  const peerCompact = normPinForOutbox(grp.peerPin);
+  return pendingOutbox.filter(
+    (item) =>
+      item.groupIdB64 === grp.groupIdB64 ||
+      (peerCompact.length === 8 && normPinForOutbox(item.peerPin) === peerCompact),
+  );
+}
+
+function formatPendingPreviewText(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed) as { text?: unknown; kind?: unknown; attachment?: { name?: unknown } };
+      if (typeof obj.text === 'string' && obj.text.trim()) return obj.text.trim();
+      if (obj.kind === 'voice') return 'Nota de voz';
+      if (obj.attachment && typeof obj.attachment.name === 'string') return obj.attachment.name;
+    } catch {
+      // Texto normal
+    }
+  }
+  return trimmed.slice(0, 64);
+}
+
+async function hydrateOutboxState(): Promise<void> {
+  pendingOutbox = await loadOutboxItems();
+  if (pendingOutbox.length > 0) {
+    renderAll();
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      window.setTimeout(() => {
+        void flushOutbox(false);
+      }, 900);
+    } else {
+      scheduleOutboxRetry();
+    }
+  }
+}
+
+async function cancelPendingOutboxItem(clientMsgId: string): Promise<void> {
+  pendingOutbox = pendingOutbox.filter((item) => item.clientMsgId !== clientMsgId);
+  await deleteOutboxItem(clientMsgId);
+  renderAll();
+  setGlobalStatus('Mensaje pendiente cancelado.');
+}
+
+function scheduleOutboxRetry(): void {
+  if (outboxRetryTimer !== null) return;
+  if (pendingOutbox.length === 0) return;
+  const delayMs = isUltraLiteModeEnabled() ? 18000 : 12000;
+  outboxRetryTimer = window.setTimeout(() => {
+    outboxRetryTimer = null;
+    if (pendingOutbox.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      scheduleOutboxRetry();
+      return;
+    }
+    void flushOutbox(false);
+  }, delayMs);
+}
+
+function resolveGroupForOutbox(item: OutboxItem): VaultGroup | undefined {
+  if (!vault) return undefined;
+  const direct = vault.groups[item.groupIdB64];
+  if (direct && direct.active) return direct;
+  const targetPin = normPinForOutbox(item.peerPin);
+  if (targetPin.length === 8) {
+    const byPin = Object.values(vault.groups).find(
+      (g) => g.active && normPinForOutbox(g.peerPin) === targetPin,
+    );
+    if (byPin) return byPin;
+  }
+  return direct;
+}
+
+async function fetchWithTimeout(
+  fn: (signal: AbortSignal) => Promise<Response>,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: number | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = window.setTimeout(() => {
+      controller.abort();
+      reject(new Error('NETWORK_TIMEOUT'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([fn(controller.signal), timeoutPromise]);
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+async function sendSingleOutboxItem(
+  grp: VaultGroup,
+  item: OutboxItem,
+): Promise<'sent' | 'retry_later' | 'failed_permanent'> {
+  if (!vault) return 'retry_later';
+  if (!grp.active) {
+    item.lastError = 'Chat inactivo';
+    await putOutboxItem(item);
+    return 'failed_permanent';
+  }
+
+  const timeoutMs = isUltraLiteModeEnabled() ? 8500 : 12000;
+
+  for (let retry = 0; retry < 2; retry += 1) {
+    try {
+      let epochToSend: number;
+      let ciphertextToSend: string;
+      let sentAtMsToSend: number;
+
+      if (
+        item.cachedCiphertextB64 &&
+        typeof item.cachedEpoch === 'number' &&
+        item.cachedEpoch === grp.epoch &&
+        typeof item.cachedSentAtMs === 'number'
+      ) {
+        epochToSend = item.cachedEpoch;
+        ciphertextToSend = item.cachedCiphertextB64;
+        sentAtMsToSend = item.cachedSentAtMs;
+      } else {
+        sentAtMsToSend = Date.now();
+        const enc = await worker.mlsEncryptMessage(
+          grp.groupIdB64,
+          JSON.stringify({
+            text: item.wireText,
+            sentAtMs: sentAtMsToSend,
+            ...(item.attachment ? { attachment: item.attachment } : {}),
+          }),
+        );
+        vault.mlsStorageJson = enc.storageJson;
+        await saveVault(vault);
+
+        epochToSend = enc.epoch;
+        ciphertextToSend = enc.ciphertextB64;
+        item.cachedEpoch = epochToSend;
+        item.cachedCiphertextB64 = ciphertextToSend;
+        item.cachedSentAtMs = sentAtMsToSend;
+        await putOutboxItem(item);
+      }
+
+      const res = await fetchWithTimeout(
+        (signal) =>
+          api.authedFetch(vault!, `/v1/groups/${grp.groupIdB64Url}/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: JSON.stringify({
+              msgType: 'application',
+              epoch: epochToSend,
+              clientMsgId: item.clientMsgId,
+              ciphertext: ciphertextToSend,
+            }),
+          }),
+        timeoutMs,
+      );
+
+      if (res.status === 409 && retry === 0) {
+        delete item.cachedEpoch;
+        delete item.cachedCiphertextB64;
+        delete item.cachedSentAtMs;
+        await putOutboxItem(item);
+        await syncNow();
+        const refreshed = resolveGroupForOutbox(item);
+        if (refreshed) grp = refreshed;
+        continue;
+      }
+
+      if (res.status >= 500 || res.status === 408 || res.status === 429) {
+        item.attempts += 1;
+        item.lastError = `Servidor ocupado (${res.status}) · reintentando…`;
+        await putOutboxItem(item);
+        return 'retry_later';
+      }
+
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        item.attempts += 1;
+        item.lastError = `Error HTTP ${res.status}: ${txt.slice(0, 60)}`;
+        await putOutboxItem(item);
+        return 'failed_permanent';
+      }
+
+      const resp = (await res.json()) as { groupSeq: number };
+      if (!grp.messages.some((m) => m.groupSeq === resp.groupSeq)) {
+        grp.messages.push({
+          groupSeq: resp.groupSeq,
+          senderPin: vault.pin,
+          senderDeviceId: vault.deviceId,
+          text: item.displayText,
+          sentAtMs: sentAtMsToSend,
+          mine: true,
+        });
+        grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
+      }
+      grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
+      await saveVault(vault);
+      await deleteOutboxItem(item.clientMsgId);
+      pendingOutbox = pendingOutbox.filter((x) => x.clientMsgId !== item.clientMsgId);
+      return 'sent';
+    } catch {
+      item.attempts += 1;
+      item.lastError =
+        typeof navigator !== 'undefined' && !navigator.onLine
+          ? 'Sin señal · en cola'
+          : 'Señal débil · reintentando…';
+      await putOutboxItem(item);
+      return 'retry_later';
+    }
+  }
+
+  return 'retry_later';
+}
+
+async function flushOutbox(manualTrigger = false): Promise<void> {
+  if (!vault || outboxFlushInFlight) return;
+  if (pendingOutbox.length === 0) return;
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (manualTrigger) {
+      setGlobalStatus('Sin conexión. Tus mensajes pendientes se enviarán al volver la señal.');
+    }
+    scheduleOutboxRetry();
+    return;
+  }
+
+  outboxFlushInFlight = true;
+  let sentCount = 0;
+  let hadQueuedPreviously = false;
+  let needsRetry = false;
+
+  try {
+    const snapshot = [...pendingOutbox].sort((a, b) => a.createdAtMs - b.createdAtMs);
+    for (const item of snapshot) {
+      if (item.attempts > 0 || Boolean(item.lastError)) {
+        hadQueuedPreviously = true;
+      }
+      const grp = resolveGroupForOutbox(item);
+      if (!grp) {
+        await deleteOutboxItem(item.clientMsgId);
+        pendingOutbox = pendingOutbox.filter((x) => x.clientMsgId !== item.clientMsgId);
+        continue;
+      }
+      const outcome = await sendSingleOutboxItem(grp, item);
+      if (outcome === 'sent') {
+        sentCount += 1;
+        renderAll();
+      } else if (outcome === 'retry_later') {
+        needsRetry = true;
+        renderAll();
+        break;
+      } else {
+        renderAll();
+      }
+    }
+  } finally {
+    outboxFlushInFlight = false;
+  }
+
+  if (sentCount > 0 && (hadQueuedPreviously || manualTrigger)) {
+    setGlobalStatus(
+      sentCount === 1
+        ? 'Mensaje pendiente enviado.'
+        : `${sentCount} mensajes pendientes enviados.`,
+    );
+  } else if (needsRetry) {
+    scheduleOutboxRetry();
+    if (manualTrigger) {
+      setGlobalStatus('Señal inestable: el mensaje sigue en cola y se reintentará automáticamente.');
+    }
+  }
+}
+
+function syncUltraLiteUi(): void {
+  const enabled = isUltraLiteModeEnabled();
+  document.documentElement.classList.toggle('pin-ultra-lite-mode', enabled);
+  const btn = document.getElementById('btn-toggle-lite-mode');
+  if (btn) {
+    btn.textContent = enabled ? '⚡ Ultra-ligero: ON' : '⚡ Ultra-ligero: OFF';
+    btn.classList.toggle('is-active', enabled);
+  }
+  const badge = document.getElementById('lite-mode-badge');
+  if (badge) {
+    badge.hidden = !enabled;
+  }
+}
+
+function installOfflineAndLiteModeHooks(): void {
+  syncUltraLiteUi();
+
+  const liteBtn = document.getElementById('btn-toggle-lite-mode');
+  if (liteBtn) {
+    liteBtn.addEventListener('click', () => {
+      const next = toggleUltraLiteMode();
+      syncUltraLiteUi();
+      setGlobalStatus(
+        next
+          ? 'Modo texto ultra-ligero activado: sin autodescarga de fotos/archivos para ahorrar señal.'
+          : 'Modo texto ultra-ligero desactivado.',
+      );
+    });
+  }
+
+  document.getElementById('btn-sync-now')?.addEventListener('click', () => {
+    void flushOutbox(true);
+  });
+
+  window.addEventListener('online', () => {
+    setGlobalStatus('Señal recuperada: sincronizando y enviando mensajes pendientes…');
+    void connectWebSocket();
+    void syncNow().finally(() => {
+      void flushOutbox(false);
+    });
+  });
+
+  window.addEventListener('offline', () => {
+    setGlobalStatus('Sin señal: puedes escribir y tus mensajes quedarán en cola offline.');
+    renderAll();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && pendingOutbox.length > 0 && navigator.onLine) {
+      void flushOutbox(false);
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    if (pendingOutbox.length > 0 && navigator.onLine) {
+      void flushOutbox(false);
+    }
+  });
+
+  if (isSlowNetworkDetected() && !window.localStorage.getItem('pin_mls_ultra_lite_mode_v1')) {
+    setGlobalStatus('Señal débil detectada: Modo texto ultra-ligero activo automáticamente.');
+  }
+}
+
+installOfflineAndLiteModeHooks();
+/* === PIN_OFFLINE_OUTBOX_AND_LITE_END === */

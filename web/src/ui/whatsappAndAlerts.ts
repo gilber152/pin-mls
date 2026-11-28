@@ -1,3 +1,4 @@
+import { isUltraLiteModeEnabled } from '../net/liteMode.js';
 import {
   MAX_E2EE_MEDIA_BYTES,
   downloadAndDecryptMedia,
@@ -752,6 +753,7 @@ class SoundAndNotificationController {
   }
 
   private openMessageActionMenu(bubble: HTMLElement): void {
+    if (bubble.classList.contains('pin-msg-pending')) return;
     document.getElementById('pin-msg-action-sheet')?.remove();
 
     let groupSeq = Number(bubble.dataset.groupSeq ?? '');
@@ -2240,9 +2242,10 @@ class SoundAndNotificationController {
 
             const sizeDiv = document.createElement('div');
             sizeDiv.className = 'pin-attach-file-size';
+            const liteLabel = isUltraLiteModeEnabled() ? '⚡ Ultra-ligero · toca para bajar' : 'cifrado E2EE';
             sizeDiv.textContent = errNote
               ? errNote
-              : `${att.sizeBytes > 0 ? formatFileSize(att.sizeBytes) : 'Archivo'} · cifrado E2EE`;
+              : `${att.sizeBytes > 0 ? formatFileSize(att.sizeBytes) : 'Archivo'} · ${liteLabel}`;
             if (errNote) sizeDiv.classList.add('is-error');
 
             metaWrap.append(nameDiv, sizeDiv);
@@ -2279,7 +2282,8 @@ class SoundAndNotificationController {
 
           buildLoadButton();
           void hasCachedMedia(remoteDesc.mediaId).then((cached) => {
-            if (cached || (att.kind === 'image' && att.sizeBytes <= AUTO_DOWNLOAD_IMAGE_MAX_BYTES)) {
+            const liteOn = isUltraLiteModeEnabled();
+            if (cached || (!liteOn && att.kind === 'image' && att.sizeBytes <= AUTO_DOWNLOAD_IMAGE_MAX_BYTES)) {
               void triggerLoad(false);
             }
           });
@@ -2533,6 +2537,8 @@ class SoundAndNotificationController {
       if (
         btn.id === 'pin-btn-edit-alias' ||
         btn.id === 'btn-search-saved-contacts' ||
+        btn.id === 'btn-toggle-lite-mode' ||
+        Boolean(btn.closest('.pin-pending-actions')) ||
         btn.id === 'btn-install-pwa' ||
         Boolean(btn.closest('#pin-install-help-modal')) ||
         btn.id === 'btn-voice-record' || btn.id === 'btn-attach-file' || Boolean(btn.closest('#pin-attach-bar')) || Boolean(btn.closest('.pin-attach-card')) || Boolean(btn.closest('#pin-img-lightbox')) || Boolean(btn.closest('#pin-msg-action-sheet')) || Boolean(btn.closest('#pin-alias-modal')) || Boolean(btn.closest('#pin-voice-bar')) || btn.id === 'btn-start-voice-call' || Boolean(btn.closest('#pin-call-overlay'))
