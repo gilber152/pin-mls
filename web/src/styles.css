@@ -3950,3 +3950,60 @@ html body .topbar-actions #btn-wipe-vault {
   display: none !important;
 }
 /* === PIN_HIDE_SETTINGS_OUTSIDE_END === */
+/* === PIN_MOBILE_MENU_STD_BUTTONS_START === */
+@media (max-width: 860px) {
+  body.pin-mobile-menu-open .topbar-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    overflow: visible !important;
+    padding: 6px 0 4px 0 !important;
+    width: 100% !important;
+  }
+
+  body.pin-mobile-menu-open .topbar-actions > button:not(#btn-mobile-menu-toggle),
+  body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] button:not(#btn-mobile-menu-toggle) {
+    height: 40px !important;
+    min-height: 40px !important;
+    max-height: 40px !important;
+    padding: 0 10px !important;
+    border-radius: 10px !important;
+    font-size: 0.82rem !important;
+    font-weight: 600 !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    box-sizing: border-box !important;
+  }
+
+  body.pin-mobile-menu-open .topbar-actions > button:not(#btn-mobile-menu-toggle) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    padding: 8px 10px !important;
+  }
+
+  body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] input {
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    box-sizing: border-box !important;
+  }
+
+  body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] button:not(#btn-mobile-menu-toggle) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+}
+/* === PIN_MOBILE_MENU_STD_BUTTONS_END === */
