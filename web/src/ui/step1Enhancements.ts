@@ -1,3 +1,4 @@
+import { playMessageSound } from './soundEngine';
 /* PIN_DOUBLE_VOLUME_APPLIED */
 import {
   loadPinAliases,
@@ -21,40 +22,7 @@ export interface Step1Controller {
 
 function playSoftTone(enabled: boolean): void {
   if (!enabled) return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.setValueAtTime(-14, now);
-    compressor.ratio.setValueAtTime(12, now);
-    compressor.connect(ctx.destination);
-
-    const notes = [
-      { freq: 880, start: 0.0, dur: 0.16 },
-      { freq: 1318.51, start: 0.19, dur: 0.24 },
-    ];
-    for (const n of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(n.freq, now + n.start);
-      gain.gain.setValueAtTime(0.001, now + n.start);
-      gain.gain.exponentialRampToValueAtTime(0.75, now + n.start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
-      osc.connect(gain);
-      gain.connect(compressor);
-      osc.start(now + n.start);
-      osc.stop(now + n.start + n.dur + 0.02);
-    }
-    window.setTimeout(() => { ctx.close().catch(() => undefined); }, 700);
-  } catch {
-    // Ignorar si el navegador bloquea el audio
-  }
+  playMessageSound();
 }
 
 async function showBrowserNotification(

@@ -1,3 +1,4 @@
+import { playWaitingRingtoneBurst, playOutgoingCallTone } from '../ui/soundEngine';
 export interface ActiveChatCallTarget {
   groupIdB64: string;
   peerPin: string;
@@ -262,76 +263,10 @@ export class VoiceCallController {
   }
 
   private playToneBurst(mode: 'incoming' | 'outgoing'): void {
-    const ctx = this.ensureToneAudioCtx();
-    if (!ctx) return;
-
-    try {
-      const now = ctx.currentTime;
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-14, now);
-      compressor.knee.setValueAtTime(12, now);
-      compressor.ratio.setValueAtTime(12, now);
-      compressor.attack.setValueAtTime(0.003, now);
-      compressor.release.setValueAtTime(0.15, now);
-      compressor.connect(ctx.destination);
-
-      if (mode === 'incoming') {
-        // Timbre fuerte de doble armónico casi continuo (2 ráfagas largas por ciclo)
-        const pattern = [
-          { f1: 880, f2: 1108.73, start: 0.0, dur: 0.30 },
-          { f1: 1046.5, f2: 1318.51, start: 0.32, dur: 0.32 },
-          { f1: 880, f2: 1108.73, start: 0.72, dur: 0.30 },
-          { f1: 1046.5, f2: 1318.51, start: 1.04, dur: 0.36 },
-        ];
-
-        for (const note of pattern) {
-          const osc1 = ctx.createOscillator();
-          const osc2 = ctx.createOscillator();
-          const gain = ctx.createGain();
-
-          osc1.type = 'triangle';
-          osc2.type = 'sawtooth';
-          osc1.frequency.setValueAtTime(note.f1, now + note.start);
-          osc2.frequency.setValueAtTime(note.f2, now + note.start);
-
-          const subGain2 = ctx.createGain();
-          subGain2.gain.setValueAtTime(0.32, now + note.start);
-
-          gain.gain.setValueAtTime(0.0001, now + note.start);
-          gain.gain.exponentialRampToValueAtTime(0.85, now + note.start + 0.02);
-          gain.gain.setValueAtTime(0.82, now + note.start + Math.max(0.04, note.dur - 0.05));
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.dur);
-
-          osc1.connect(gain);
-          osc2.connect(subGain2);
-          subGain2.connect(gain);
-          gain.connect(compressor);
-
-          osc1.start(now + note.start);
-          osc2.start(now + note.start);
-          osc1.stop(now + note.start + note.dur + 0.02);
-          osc2.stop(now + note.start + note.dur + 0.02);
-        }
-      } else {
-        // Tono de espera saliente más claro
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(440, now);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.35, now + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
-        osc.connect(gain);
-        gain.connect(compressor);
-        osc.start(now);
-        osc.stop(now + 0.68);
-      }
-    } catch {
-      // Ignorado si el navegador bloquea reproducción sin gesto previo
-    }
-
-    if (mode === 'incoming' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([450, 150, 450, 150, 450]);
+    if (mode === 'incoming') {
+      playWaitingRingtoneBurst();
+    } else {
+      playOutgoingCallTone();
     }
   }
 

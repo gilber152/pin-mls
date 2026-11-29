@@ -1,3 +1,4 @@
+import { playInviteSound } from './ui/soundEngine';
 import {
   loadOutboxItems,
   putOutboxItem,
@@ -263,10 +264,39 @@ async function handleRevokedLocalDevice(reason: string): Promise<void> {
   onboardingStatus.textContent = reason;
 }
 
+/* === PIN_INVITE_SOUND_TRACKER === */
+let invitesSoundInitialized = false;
+const seenIncomingInviteKeys = new Set<string>();
+
+function notifyIfNewIncomingInvites(invites: unknown[]): void {
+  const currentKeys: string[] = invites.map((inv, idx) => {
+    const rec = inv as Record<string, unknown>;
+    return String(rec?.id ?? rec?.inviteId ?? rec?.fromPin ?? idx);
+  });
+
+  if (!invitesSoundInitialized) {
+    for (const k of currentKeys) seenIncomingInviteKeys.add(k);
+    invitesSoundInitialized = true;
+    return;
+  }
+
+  let hasNew = false;
+  for (const k of currentKeys) {
+    if (!seenIncomingInviteKeys.has(k)) {
+      seenIncomingInviteKeys.add(k);
+      hasNew = true;
+    }
+  }
+  if (hasNew) {
+    playInviteSound();
+  }
+}
+
 function renderAll(): void {
   if (!vault) return;
 
   badgeInvites.textContent = String(vault.incomingInvites.length);
+  notifyIfNewIncomingInvites(vault.incomingInvites);
   listInvites.innerHTML = '';
   if (vault.incomingInvites.length === 0) {
     const li = document.createElement('li');
