@@ -3897,6 +3897,51 @@ function installOfflineAndLiteModeHooks(): void {
 installOfflineAndLiteModeHooks();
 /* === PIN_OFFLINE_OUTBOX_AND_LITE_END === */
 /* === PIN_SETTINGS_MENU_START === */
+function openPinInfoModal(): void {
+  const existing = document.getElementById('pin-info-modal-overlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'pin-info-modal-overlay';
+  overlay.className = 'pin-msg-action-overlay';
+
+  const card = document.createElement('div');
+  card.className = 'pin-msg-action-card pin-folder-modal-card';
+
+  const title = document.createElement('div');
+  title.className = 'pin-msg-action-title';
+  title.textContent = 'ℹ️ Info. PIN';
+
+  const infoBox = document.createElement('div');
+  infoBox.className = 'pin-msg-action-preview';
+  infoBox.style.textAlign = 'center';
+  infoBox.style.fontWeight = '700';
+  infoBox.textContent = 'CREADO POR GILBER RODRIGUEZ / PIN: TPP1MET5';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'pin-msg-action-btn is-primary';
+  copyBtn.textContent = '📋 Copiar PIN (TPP1MET5)';
+  copyBtn.addEventListener('click', () => {
+    void navigator.clipboard?.writeText('TPP1MET5').then(() => {
+      copyBtn.textContent = '✅ PIN copiado';
+    });
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pin-msg-action-btn is-cancel';
+  closeBtn.textContent = 'Cerrar';
+  closeBtn.addEventListener('click', () => overlay.remove());
+
+  card.append(title, infoBox, copyBtn, closeBtn);
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+}
+
 function openSettingsMenuModal(): void {
   const existing = document.getElementById('pin-settings-modal-overlay');
   if (existing) existing.remove();
@@ -3929,6 +3974,16 @@ function openSettingsMenuModal(): void {
   const btnCloud = makeAction('☁️ Nube cifrada', 'btn-open-cloud-vault');
   const btnDevices = makeAction('📱 Dispositivos', 'btn-open-devices');
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
+
+  const btnInfoPin = document.createElement('button');
+  btnInfoPin.type = 'button';
+  btnInfoPin.className = 'pin-msg-action-btn';
+  btnInfoPin.textContent = 'ℹ️ Info. PIN';
+  btnInfoPin.addEventListener('click', () => {
+    overlay.remove();
+    openPinInfoModal();
+  });
+
   const btnLogout = makeAction('🚪 Salir de la sesión', 'btn-logout-session');
   const btnWipe = makeAction('🗑️ Borrar bóveda', 'btn-wipe-vault', 'is-danger');
 
@@ -3938,7 +3993,7 @@ function openSettingsMenuModal(): void {
   closeBtn.textContent = 'Cerrar';
   closeBtn.addEventListener('click', () => overlay.remove());
 
-  card.append(title, btnCloud, btnDevices, btnSafe, btnLogout, btnWipe, closeBtn);
+  card.append(title, btnCloud, btnDevices, btnSafe, btnInfoPin, btnLogout, btnWipe, closeBtn);
   overlay.appendChild(card);
   overlay.addEventListener('click', (ev) => {
     if (ev.target === overlay) overlay.remove();
