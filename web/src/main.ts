@@ -4008,28 +4008,32 @@ document.getElementById('btn-open-settings')?.addEventListener('click', () => {
 /* === PIN_SETTINGS_MENU_END === */
 /* === PIN_GROUP_INVITE_MODAL_START === */
 async function collectContactsForGroupModal(): Promise<Array<{ pin: string; alias: string }>> {
-  const map = new Map<string, string>();
-  const pinRe = /\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/i;
+  const byCompact = new Map<string, { pin: string; alias: string }>();
+  const pinRe = /\b[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}\b/i;
+
+  const toCompact = (p: string): string => p.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const toCanonical = (p: string): string => {
+    const c = toCompact(p);
+    return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+  };
 
   const ownHeaderText = document.querySelector('.topbar-left')?.textContent ?? '';
-  const ownPin = ownHeaderText.match(pinRe)?.[0]?.toUpperCase() ?? '';
+  const ownCompact = toCompact(ownHeaderText.match(pinRe)?.[0] ?? '');
 
   try {
     const rawAliases: unknown = await Promise.resolve(loadPinAliases());
-    if (rawAliases instanceof Map) {
-      rawAliases.forEach((aliasVal, pinKey) => {
-        const cleanPin = String(pinKey ?? '').trim().toUpperCase();
-        if (cleanPin && cleanPin !== ownPin) {
-          map.set(cleanPin, String(aliasVal ?? '').trim());
-        }
-      });
-    } else if (rawAliases && typeof rawAliases === 'object') {
-      for (const [pinKey, aliasVal] of Object.entries(rawAliases as Record<string, unknown>)) {
-        const cleanPin = pinKey.trim().toUpperCase();
-        if (cleanPin && cleanPin !== ownPin) {
-          map.set(cleanPin, String(aliasVal ?? '').trim());
-        }
-      }
+    const entries: Array<[string, string]> =
+      rawAliases instanceof Map
+        ? Array.from(rawAliases.entries()).map(([k, v]) => [String(k ?? ''), String(v ?? '')])
+        : rawAliases && typeof rawAliases === 'object'
+          ? Object.entries(rawAliases as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')])
+          : [];
+
+    for (const [pinKey, aliasVal] of entries) {
+      const compact = toCompact(pinKey);
+      const cleanAlias = aliasVal.trim();
+      if (!compact || compact === ownCompact || !cleanAlias) continue;
+      byCompact.set(compact, { pin: toCanonical(compact), alias: cleanAlias });
     }
   } catch {
     // Continuar con lectura del DOM si falla la carga de alias
@@ -4037,18 +4041,21 @@ async function collectContactsForGroupModal(): Promise<Array<{ pin: string; alia
 
   document.querySelectorAll<HTMLElement>('#list-chats .list-card').forEach((card) => {
     const rawText = card.textContent ?? '';
-    const foundPin = (card.dataset.pin ?? rawText.match(pinRe)?.[0] ?? '').trim().toUpperCase();
-    if (!foundPin || foundPin === ownPin) return;
-    if (!map.has(foundPin)) {
+    const foundRaw = card.dataset.pin ?? rawText.match(pinRe)?.[0] ?? '';
+    const compact = toCompact(foundRaw);
+    if (!compact || compact === ownCompact) return;
+    if (!byCompact.has(compact)) {
       const aliasEl = card.querySelector<HTMLElement>('.pin-alias-name, strong');
       const aliasText = aliasEl?.textContent?.trim() ?? '';
-      map.set(foundPin, aliasText && aliasText.toUpperCase() !== foundPin ? aliasText : '');
+      const canonical = toCanonical(compact);
+      const cleanAlias = aliasText && toCompact(aliasText) !== compact ? aliasText : '';
+      byCompact.set(compact, { pin: canonical, alias: cleanAlias });
     }
   });
 
-  return Array.from(map.entries())
-    .map(([pin, alias]) => ({ pin, alias }))
-    .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }));
+  return Array.from(byCompact.values()).sort((a, b) =>
+    (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }),
+  );
 }
 
 async function openGroupInviteModal(): Promise<void> {

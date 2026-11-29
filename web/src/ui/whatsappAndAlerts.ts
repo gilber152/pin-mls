@@ -2722,29 +2722,42 @@ class SoundAndNotificationController {
 
   private collectSavedContacts(): Array<{ pin: string; groupIdB64: string }> {
     if (typeof document === 'undefined') return [];
-    const contacts: Array<{ pin: string; groupIdB64: string }> = [];
-    const seenPins = new Set<string>();
+    const byCompact = new Map<string, { pin: string; groupIdB64: string }>();
+
+    const ownHeaderText = document.querySelector('.topbar-left')?.textContent ?? '';
+    const ownMatch = ownHeaderText.match(PIN_PATTERN)?.[0];
+    const ownCompact = ownMatch ? normalizePinCompact(ownMatch) : '';
 
     document.querySelectorAll<HTMLElement>('#list-chats .list-card').forEach((card) => {
       const text = (card.textContent || '').trim();
-      const pins = text.match(PIN_PATTERN) || [];
-      const firstPin = pins[0];
-      if (!firstPin) return;
-      const pin = formatPinCanonical(firstPin);
-      if (seenPins.has(pin)) return;
-      seenPins.add(pin);
-      contacts.push({ pin, groupIdB64: card.dataset.groupId ?? '' });
+      const rawPin = card.dataset.pin || (text.match(PIN_PATTERN) || [])[0] || '';
+      if (!rawPin) return;
+      const compact = normalizePinCompact(rawPin);
+      if (!compact || compact === ownCompact) return;
+      const canonical = formatPinCanonical(rawPin);
+      const groupIdB64 = card.dataset.groupId ?? '';
+      const existing = byCompact.get(compact);
+      if (!existing) {
+        byCompact.set(compact, { pin: canonical, groupIdB64 });
+      } else if (!existing.groupIdB64 && groupIdB64) {
+        existing.groupIdB64 = groupIdB64;
+      }
     });
 
-    for (const [pin, aliasVal] of Object.entries(this.aliasesByCanonical)) {
+    for (const [rawPin, aliasVal] of Object.entries(this.aliasesByCanonical)) {
       if (!aliasVal || !aliasVal.trim()) continue;
-      if (!seenPins.has(pin)) {
-        seenPins.add(pin);
-        contacts.push({ pin, groupIdB64: '' });
+      const compact = normalizePinCompact(rawPin);
+      if (!compact || compact === ownCompact) continue;
+      if (!byCompact.has(compact)) {
+        byCompact.set(compact, { pin: formatPinCanonical(rawPin), groupIdB64: '' });
       }
     }
 
-    return contacts;
+    return Array.from(byCompact.values()).sort((a, b) => {
+      const nameA = this.getAliasForPin(a.pin) || a.pin;
+      const nameB = this.getAliasForPin(b.pin) || b.pin;
+      return nameA.localeCompare(nameB, 'es', { sensitivity: 'base' });
+    });
   }
 
   private openContactsSearchPopover(): void {
