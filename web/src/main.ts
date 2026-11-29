@@ -1736,7 +1736,7 @@ btnOnboardingLink.addEventListener('click', () => { void openSecondaryLinkModal(
 btnOnboardingRestore.addEventListener('click', () => openSafeModal(false));
 btnOpenDevices.addEventListener('click', () => { void openDevicesModal(); });
 btnOpenSafe.addEventListener('click', () => openSafeModal(true));
-btnSyncNow.addEventListener('click', () => { void syncNow(); });
+btnSyncNow.addEventListener('click', () => { void fullSyncAllDevices(); });
 btnDismissMnemonic.addEventListener('click', () => {
   mnemonicWordsText.textContent = '';
   mnemonicBanner.classList.add('hidden');
@@ -4210,3 +4210,63 @@ document.getElementById('btn-open-group-invite')?.addEventListener('click', () =
   void openGroupInviteModal();
 });
 /* === PIN_GROUP_INVITE_MODAL_END === */
+/* === PIN_FULL_SYNC_ALL_START === */
+let fullSyncInFlight = false;
+
+async function fullSyncAllDevices(): Promise<void> {
+  if (!vault) {
+    setGlobalStatus("Inicia sesión primero para sincronizar.");
+    return;
+  }
+  if (fullSyncInFlight) return;
+  fullSyncInFlight = true;
+
+  const prevLabel = btnSyncNow.textContent || "Sincronizar";
+  btnSyncNow.disabled = true;
+  btnSyncNow.textContent = "⏳ Sincronizando…";
+  setGlobalStatus("Sincronizando mensajes, dispositivos y configuraciones…");
+
+  const warnings: string[] = [];
+
+  try {
+    // 1. Descargar mensajes, invitaciones y preferencias entrantes desde el servidor
+    await syncNow();
+
+    // 2. Enviar configuraciones actuales (carpetas, tema, tipografía) a móvil/web vinculados
+    try {
+      await syncPrefsWithOwnDevices();
+    } catch (err) {
+      warnings.push(`prefs: ${(err as Error).message}`);
+    }
+
+    // 3. Actualizar Nube Cifrada Zero-Knowledge (omite subida si no hay cambios nuevos)
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      try {
+        await uploadCloudVaultSnapshot(vault, api);
+      } catch (err) {
+        warnings.push(`nube: ${(err as Error).message}`);
+      }
+    }
+
+    // 4. Segundo pulso rápido para reflejar cualquier respuesta inmediata y refrescar UI
+    await syncNow();
+    renderAll();
+
+    btnSyncNow.textContent = "✅ Sincronizado";
+    setGlobalStatus(
+      warnings.length === 0
+        ? "✅ Todo sincronizado en tiempo real (mensajes, configuraciones y nube)."
+        : `✅ Sincronizado con avisos (${warnings.join(" | ")}).`,
+    );
+  } catch (err) {
+    btnSyncNow.textContent = "⚠️ Error";
+    setGlobalStatus(`Error al sincronizar: ${(err as Error).message}`);
+  } finally {
+    fullSyncInFlight = false;
+    window.setTimeout(() => {
+      btnSyncNow.disabled = false;
+      btnSyncNow.textContent = prevLabel;
+    }, 1800);
+  }
+}
+/* === PIN_FULL_SYNC_ALL_END === */
