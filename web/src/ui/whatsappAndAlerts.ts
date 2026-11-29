@@ -1599,7 +1599,7 @@ class SoundAndNotificationController {
     const toggleBtn = document.getElementById('btn-mobile-menu-toggle');
     if (!toggleBtn) return;
     const isOpen = document.body.classList.contains('pin-mobile-menu-open');
-    const nextText = isOpen ? '✕ Cerrar' : '☰ Menú';
+    const nextText = isOpen ? '✕' : '☰ Menú';
     const nextExpanded = isOpen ? 'true' : 'false';
     if (toggleBtn.textContent !== nextText) {
       toggleBtn.textContent = nextText;

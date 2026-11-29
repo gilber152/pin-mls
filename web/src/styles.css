@@ -3875,3 +3875,32 @@ body.pin-mobile-chat-open .chat-header,
   -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
 }
 /* === PIN_MOBILE_CHAT_HEADER_THEME_END === */
+/* === PIN_MOBILE_MENU_CLEANUP_START === */
+/* Quitar botón redundante "← Chats" del menú desplegable móvil */
+#pin-btn-mobile-back {
+  display: none !important;
+}
+
+/* Reemplazar botón rojo grande "Cerrar" por una ✕ discreta en la esquina */
+@media (max-width: 860px) {
+  body.pin-mobile-menu-open #btn-mobile-menu-toggle {
+    background: rgba(148, 163, 184, 0.16) !important;
+    border: 1px solid rgba(148, 163, 184, 0.35) !important;
+    color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+    -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0.95rem !important;
+    font-weight: 700 !important;
+    margin-left: auto !important;
+    box-shadow: none !important;
+  }
+}
+/* === PIN_MOBILE_MENU_CLEANUP_END === */
