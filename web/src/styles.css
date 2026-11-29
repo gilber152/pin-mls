@@ -3881,9 +3881,22 @@ body.pin-mobile-chat-open .chat-header,
   display: none !important;
 }
 
-/* Reemplazar botón rojo grande "Cerrar" por una ✕ discreta en la esquina */
+/* Botón ✕ discreto fijo en la primera línea a la derecha */
 @media (max-width: 860px) {
+  body.pin-mobile-menu-open .topbar,
+  body.pin-mobile-menu-open [data-pin-mobile-main-header="true"] {
+    position: relative !important;
+  }
+
+  body.pin-mobile-menu-open .topbar-left {
+    padding-right: 44px !important;
+  }
+
   body.pin-mobile-menu-open #btn-mobile-menu-toggle {
+    position: absolute !important;
+    top: calc(8px + env(safe-area-inset-top)) !important;
+    right: 10px !important;
+    z-index: 50 !important;
     background: rgba(148, 163, 184, 0.16) !important;
     border: 1px solid rgba(148, 163, 184, 0.35) !important;
     color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
@@ -3893,13 +3906,13 @@ body.pin-mobile-chat-open .chat-header,
     height: 34px !important;
     min-height: 34px !important;
     padding: 0 !important;
+    margin: 0 !important;
     border-radius: 999px !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
     font-size: 0.95rem !important;
     font-weight: 700 !important;
-    margin-left: auto !important;
     box-shadow: none !important;
   }
 }
