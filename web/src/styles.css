@@ -3774,3 +3774,45 @@ body.pin-theme-custom .msg-bubble.theirs {
   }
 }
 /* === PIN_MOBILE_TOPBAR_MODALS_POLISH_END === */
+/* === PIN_MOBILE_COMPOSER_LAYOUT_START === */
+@media (max-width: 640px) {
+  body.pin-mobile-chat-open #form-send-msg,
+  #form-send-msg {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom)) 10px !important;
+  }
+
+  #form-send-msg #input-msg {
+    order: 1 !important;
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    min-height: 42px !important;
+    font-size: 16px !important;
+    padding: 9px 14px !important;
+  }
+
+  #form-send-msg #btn-attach-file,
+  #form-send-msg #btn-voice-record,
+  #form-send-msg #btn-toggle-silent-msg,
+  #form-send-msg #btn-schedule-msg {
+    order: 2 !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    font-size: 1rem !important;
+  }
+
+  #form-send-msg #btn-send-msg {
+    order: 3 !important;
+    margin-left: auto !important;
+    min-height: 38px !important;
+    padding: 0 16px !important;
+    font-size: 0.9rem !important;
+  }
+}
+/* === PIN_MOBILE_COMPOSER_LAYOUT_END === */
