@@ -6,6 +6,8 @@ import { applySyncedThemePrefs, loadThemePrefs, type ThemePreferences } from '..
 
 const CLOUD_AUTO_SYNC_KEY = 'pin_mls_cloud_autosync_v1';
 const CLOUD_LAST_SYNC_KEY = 'pin_mls_cloud_last_sync_v1';
+const CLOUD_REVISION_KEY = 'pin_mls_cloud_revision_v1';
+const CLOUD_HASH_KEY = 'pin_mls_cloud_hash_v1';
 const MAX_MSGS_PER_CHAT = 300;
 
 export interface CloudVaultSnapshot {
@@ -32,6 +34,14 @@ function hexToUint8Array(hex: string): Uint8Array {
   return out;
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
@@ -52,6 +62,21 @@ function base64ToBytes(b64: string): Uint8Array {
 
 function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
   return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+}
+
+async function computeSnapshotContentHash(snapshot: CloudVaultSnapshot): Promise<string> {
+  const stable = {
+    schema: snapshot.schema,
+    pin: snapshot.pin,
+    contacts: snapshot.contacts,
+    aliases: snapshot.aliases,
+    folders: snapshot.folders.folders,
+    theme: { ...snapshot.theme, updatedAt: 0 },
+    historyByPin: snapshot.historyByPin,
+  };
+  const data = new TextEncoder().encode(JSON.stringify(stable));
+  const digest = await crypto.subtle.digest('SHA-256', toArrayBuffer(data));
+  return bytesToHex(new Uint8Array(digest));
 }
 
 async function compressPayload(raw: Uint8Array): Promise<Uint8Array> {
@@ -146,6 +171,40 @@ function setLastCloudSyncMs(ts: number): void {
   }
 }
 
+function getLastCloudRevision(): number {
+  try {
+    const v = Number(window.localStorage.getItem(CLOUD_REVISION_KEY) ?? '0');
+    return Number.isSafeInteger(v) && v >= 0 ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function setLastCloudRevision(rev: number): void {
+  try {
+    window.localStorage.setItem(CLOUD_REVISION_KEY, String(Math.max(0, rev)));
+  } catch {
+    // Ignorado
+  }
+}
+
+function getLastCloudHash(): string {
+  try {
+    return window.localStorage.getItem(CLOUD_HASH_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function setLastCloudHash(hash: string): void {
+  try {
+    if (!hash) window.localStorage.removeItem(CLOUD_HASH_KEY);
+    else window.localStorage.setItem(CLOUD_HASH_KEY, hash);
+  } catch {
+    // Ignorado
+  }
+}
+
 function isInternalControlMessage(text: string): boolean {
   if (!text) return true;
   return (
@@ -191,41 +250,66 @@ export async function buildCloudSnapshot(vault: VaultState): Promise<CloudVaultS
 export async function uploadCloudVaultSnapshot(
   vault: VaultState,
   api: CloudVaultApiClient,
-): Promise<{ sizeBytes: number; updatedAtMs: number }> {
-  const snapshot = await buildCloudSnapshot(vault);
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(snapshot));
-  const packed = await compressPayload(jsonBytes);
-  const key = await deriveCloudAesKey(vault.skInviteHex);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  opts?: { force?: boolean },
+): Promise<{ sizeBytes: number; updatedAtMs: number; skipped?: boolean }> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const snapshot = await buildCloudSnapshot(vault);
+    const contentHash = await computeSnapshotContentHash(snapshot);
+    const currentRev = getLastCloudRevision();
 
-  const encryptedBuf = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-    key,
-    toArrayBuffer(packed),
-  );
-  const ciphertext = new Uint8Array(encryptedBuf);
+    if (!opts?.force && attempt === 0 && currentRev > 0 && contentHash === getLastCloudHash()) {
+      return { sizeBytes: 0, updatedAtMs: getLastCloudSyncMs(), skipped: true };
+    }
 
-  const res = await api.authedFetch(vault, '/v1/cloud-vault', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      version: 1,
-      ivB64: bytesToBase64(iv),
-      ciphertextB64: bytesToBase64(ciphertext),
-    }),
-  });
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(snapshot));
+    const packed = await compressPayload(jsonBytes);
+    const key = await deriveCloudAesKey(vault.skInviteHex);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
 
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`HTTP ${res.status}: ${txt.slice(0, 120)}`);
+    const encryptedBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+      key,
+      toArrayBuffer(packed),
+    );
+    const ciphertext = new Uint8Array(encryptedBuf);
+
+    const res = await api.authedFetch(vault, '/v1/cloud-vault', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        version: 1,
+        expectedRevision: currentRev,
+        ivB64: bytesToBase64(iv),
+        ciphertextB64: bytesToBase64(ciphertext),
+      }),
+    });
+
+    if (res.status === 409 && attempt === 0) {
+      // Otro dispositivo subió una revisión más nueva: descargar, fusionar y reintentar
+      await downloadAndRestoreCloudVault(vault, api);
+      continue;
+    }
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${txt.slice(0, 120)}`);
+    }
+
+    const data = (await res.json()) as { sizeBytes: number; updatedAtMs: number; revision?: number };
+    const ts = data.updatedAtMs ?? Date.now();
+    setLastCloudSyncMs(ts);
+    if (typeof data.revision === 'number' && Number.isSafeInteger(data.revision)) {
+      setLastCloudRevision(data.revision);
+    }
+    setLastCloudHash(contentHash);
+
+    return {
+      sizeBytes: data.sizeBytes ?? ciphertext.length,
+      updatedAtMs: ts,
+    };
   }
 
-  const data = (await res.json()) as { sizeBytes: number; updatedAtMs: number };
-  setLastCloudSyncMs(data.updatedAtMs || Date.now());
-  return {
-    sizeBytes: data.sizeBytes ?? ciphertext.length,
-    updatedAtMs: data.updatedAtMs ?? Date.now(),
-  };
+  throw new Error('Conflicto persistente al sincronizar la Nube Cifrada.');
 }
 
 export async function downloadAndRestoreCloudVault(
@@ -245,12 +329,14 @@ export async function downloadAndRestoreCloudVault(
 
   const data = (await res.json()) as {
     exists: boolean;
+    revision?: number;
     ivB64?: string;
     ciphertextB64?: string;
     updatedAtMs?: number;
   };
 
   if (!data.exists || !data.ivB64 || !data.ciphertextB64) {
+    setLastCloudRevision(0);
     return { found: false, chatsRestored: 0, messagesRestored: 0, updatedAtMs: 0 };
   }
 
@@ -266,7 +352,6 @@ export async function downloadAndRestoreCloudVault(
   const jsonBytes = await decompressPayload(new Uint8Array(plainPackedBuf));
   const snapshot = JSON.parse(new TextDecoder().decode(jsonBytes)) as Partial<CloudVaultSnapshot>;
 
-  // 1. Fusionar contactos
   if (Array.isArray(snapshot.contacts) && snapshot.contacts.length > 0) {
     const byPin = new Map(vault.contacts.map((c) => [normalizeCompactPin(c.pin), c]));
     for (const c of snapshot.contacts) {
@@ -279,7 +364,6 @@ export async function downloadAndRestoreCloudVault(
     vault.contacts = Array.from(byPin.values());
   }
 
-  // 2. Alias, carpetas y tema
   if (snapshot.aliases && typeof snapshot.aliases === 'object') {
     await applySyncedPinAliases(snapshot.aliases);
   }
@@ -290,7 +374,6 @@ export async function downloadAndRestoreCloudVault(
     applySyncedThemePrefs(snapshot.theme);
   }
 
-  // 3. Historial de chats
   let chatsRestored = 0;
   let messagesRestored = 0;
   if (snapshot.historyByPin && typeof snapshot.historyByPin === 'object') {
@@ -332,6 +415,9 @@ export async function downloadAndRestoreCloudVault(
 
   const ts = data.updatedAtMs || snapshot.updatedAtMs || Date.now();
   setLastCloudSyncMs(ts);
+  if (typeof data.revision === 'number' && Number.isSafeInteger(data.revision)) {
+    setLastCloudRevision(data.revision);
+  }
   return { found: true, chatsRestored, messagesRestored, updatedAtMs: ts };
 }
 
@@ -345,10 +431,12 @@ export async function deleteCloudVaultRemote(
     throw new Error(`HTTP ${res.status}: ${txt.slice(0, 120)}`);
   }
   setLastCloudSyncMs(0);
+  setLastCloudRevision(0);
+  setLastCloudHash('');
 }
 
 export function openCloudVaultModal(params: {
-  onUploadNow: () => Promise<{ sizeBytes: number; updatedAtMs: number }>;
+  onUploadNow: () => Promise<{ sizeBytes: number; updatedAtMs: number; skipped?: boolean }>;
   onRestoreNow: () => Promise<{ found: boolean; chatsRestored: number; messagesRestored: number }>;
   onDeleteRemote: () => Promise<void>;
 }): void {
@@ -399,11 +487,15 @@ export function openCloudVaultModal(params: {
   uploadBtn.textContent = '☁️ Subir copia cifrada ahora';
   uploadBtn.addEventListener('click', async () => {
     uploadBtn.disabled = true;
-    statusEl.textContent = 'Cifrando y subiendo bóveda a la nube…';
+    statusEl.textContent = 'Verificando cambios y cifrando bóveda…';
     try {
       const out = await params.onUploadNow();
-      const kb = Math.max(1, Math.round(out.sizeBytes / 1024));
-      statusEl.textContent = `Copia guardada (${kb} KiB) · ${new Date(out.updatedAtMs).toLocaleTimeString()}`;
+      if (out.skipped) {
+        statusEl.textContent = 'Tu copia en la nube ya está al día (sin cambios nuevos).';
+      } else {
+        const kb = Math.max(1, Math.round(out.sizeBytes / 1024));
+        statusEl.textContent = `Copia guardada (${kb} KiB) · ${new Date(out.updatedAtMs).toLocaleTimeString()}`;
+      }
     } catch (err) {
       statusEl.textContent = `Error subiendo: ${(err as Error).message}`;
     } finally {

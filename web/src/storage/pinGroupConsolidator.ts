@@ -1,6 +1,16 @@
 const PIN_HISTORY_STORAGE_KEY = 'pin_mls_pin_history_v1';
 const GROUP_FIRST_SEEN_KEY = 'pin_mls_group_first_seen_v1';
 const PIN_DELETED_MSGS_STORAGE_KEY = 'pin_mls_deleted_msgs_v1';
+const MAX_TOMBSTONES_PER_PIN = 500;
+
+function pruneDeletedBucket(bucket: DeletedPinBucket): void {
+  if (bucket.keys.length > MAX_TOMBSTONES_PER_PIN) {
+    bucket.keys = bucket.keys.slice(-MAX_TOMBSTONES_PER_PIN);
+  }
+  if (bucket.seqs.length > MAX_TOMBSTONES_PER_PIN) {
+    bucket.seqs = bucket.seqs.slice(-MAX_TOMBSTONES_PER_PIN);
+  }
+}
 
 type AnyRecord = Record<string, unknown>;
 
@@ -315,6 +325,7 @@ export function markMessageDeletedForPin(
     }
   }
 
+  for (const b of Object.values(deletedStore)) pruneDeletedBucket(b);
   saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
 
   const historyStore = loadJsonStorage<StoredPinHistory>(PIN_HISTORY_STORAGE_KEY, {});
@@ -364,6 +375,7 @@ export function markSeqDeletedForPin(
       bucket.seqs.push(tsToken);
     }
   }
+  for (const b of Object.values(deletedStore)) pruneDeletedBucket(b);
   saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
 
   const historyStore = loadJsonStorage<StoredPinHistory>(PIN_HISTORY_STORAGE_KEY, {});
@@ -388,7 +400,8 @@ export function archiveMessagesForPin(pin: string, messages: unknown[]): void {
   const { filtered, deletedDirty } = filterMessagesAgainstDeleted(canonical, merged, deletedStore);
   store[canonical] = filtered;
   saveJsonStorage(PIN_HISTORY_STORAGE_KEY, store);
-  if (deletedDirty) saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
+  if (deletedDirty) for (const b of Object.values(deletedStore)) pruneDeletedBucket(b);
+  saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
 }
 
 export function consolidateVaultGroupsByPin<T>(state: T | null): T | null {
@@ -520,7 +533,8 @@ export function consolidateVaultGroupsByPin<T>(state: T | null): T | null {
     }
   }
 
-  if (deletedDirty) saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
+  if (deletedDirty) for (const b of Object.values(deletedStore)) pruneDeletedBucket(b);
+  saveJsonStorage(PIN_DELETED_MSGS_STORAGE_KEY, deletedStore);
   if (historyDirty) saveJsonStorage(PIN_HISTORY_STORAGE_KEY, historyStore);
   if (firstSeenDirty) saveJsonStorage(GROUP_FIRST_SEEN_KEY, firstSeen);
 

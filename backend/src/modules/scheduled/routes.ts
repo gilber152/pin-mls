@@ -9,6 +9,10 @@ import { deviceChannel, presenceKey } from '../ws/presence.js';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SCHEDULE_AHEAD_MS = 365 * 24 * 60 * 60 * 1000;
 const DISPATCH_INTERVAL_MS = 15_000;
+const MAX_PENDING_PER_PIN = 30;
+const MAX_SCHEDULED_CIPHERTEXT_BYTES = 128 * 1024;
+const CLEANUP_INTERVAL_MS = 30 * 60 * 1000;
+let lastScheduledCleanupAtMs = 0;
 
 let tableReadyPromise: Promise<void> | null = null;
 let dispatcherTimer: NodeJS.Timeout | null = null;
@@ -115,6 +119,15 @@ async function processDueScheduledMessages(): Promise<void> {
 
   try {
     await ensureScheduledMessagesTable();
+    const nowCleanup = Date.now();
+    if (nowCleanup - lastScheduledCleanupAtMs >= CLEANUP_INTERVAL_MS) {
+      lastScheduledCleanupAtMs = nowCleanup;
+      await pool.query(
+        `DELETE FROM scheduled_messages
+         WHERE (status IN ('sent', 'failed') AND deliver_at < NOW() - INTERVAL '24 hours')
+            OR (status = 'epoch_stale' AND deliver_at < NOW() - INTERVAL '7 days')`,
+      ).catch(() => undefined);
+    }
     const dueRes = await pool.query<DueScheduledRow>(
       `SELECT id, group_id, sender_device_id, sender_pin, client_msg_id, epoch, ciphertext, silent
        FROM scheduled_messages
@@ -296,7 +309,7 @@ export async function registerScheduledRoutes(fastify: FastifyInstance): Promise
       }
 
       const ct = Buffer.from(b.ciphertext, 'base64');
-      if (ct.length === 0 || ct.length > 512 * 1024) {
+      if (ct.length === 0 || ct.length > MAX_SCHEDULED_CIPHERTEXT_BYTES) {
         return reply.code(400).send({ error: 'INVALID_CIPHERTEXT_SIZE' });
       }
 
@@ -313,6 +326,16 @@ export async function registerScheduledRoutes(fastify: FastifyInstance): Promise
       const silent = b.silent === true;
 
       await ensureScheduledMessagesTable();
+      const pendingCountRes = await pool.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM scheduled_messages WHERE sender_pin = $1 AND status = 'pending'`,
+        [senderPin],
+      );
+      if ((pendingCountRes.rows[0]?.cnt ?? 0) >= MAX_PENDING_PER_PIN) {
+        return reply.code(429).send({
+          error: 'SCHEDULED_LIMIT_REACHED',
+          maxPending: MAX_PENDING_PER_PIN,
+        });
+      }
       await pool.query(
         `INSERT INTO scheduled_messages (
            id, group_id, sender_device_id, sender_pin, client_msg_id, epoch, ciphertext, silent, deliver_at, status
