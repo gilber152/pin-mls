@@ -4226,15 +4226,32 @@ async function fullSyncAllDevices(): Promise<void> {
   const prevLabel = btnSyncNow.textContent || "Sincronizar";
   btnSyncNow.disabled = true;
   btnSyncNow.textContent = "⏳ Sincronizando…";
-  setGlobalStatus("Sincronizando chats, dispositivos (móvil/web) y configuraciones…");
+  setGlobalStatus("Descargando y fusionando historial, contactos y configuraciones…");
 
   const warnings: string[] = [];
+  let restoredSummary = "";
 
   try {
-    // 1. Descargar mensajes, invitaciones y preferencias entrantes desde el servidor
+    // 1. Descargar y fusionar PRIMERO desde la Nube Cifrada (trae historial/contactos/carpetas/tema del móvil o web)
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      try {
+        const pull = await downloadAndRestoreCloudVault(vault, api);
+        if (pull.found) {
+          await saveVault(vault);
+          renderAll();
+          if (pull.chatsRestored > 0 || pull.messagesRestored > 0) {
+            restoredSummary = ` (+${pull.chatsRestored} chats, +${pull.messagesRestored} mensajes)`;
+          }
+        }
+      } catch (err) {
+        warnings.push(`descarga nube: ${(err as Error).message}`);
+      }
+    }
+
+    // 2. Descargar mensajes, invitaciones y preferencias en tiempo real desde el servidor
     await syncNow();
 
-    // 2. Vincular dispositivos hermanos activos (móvil <-> web del mismo PIN) en todos los chats activos
+    // 3. Vincular dispositivos hermanos activos (móvil <-> web del mismo PIN) en todos los chats activos
     try {
       const devList = await api.listDevices(vault);
       const activeSiblingIds = devList.devices
@@ -4248,31 +4265,31 @@ async function fullSyncAllDevices(): Promise<void> {
       warnings.push(`grupos: ${(err as Error).message}`);
     }
 
-    // 3. Enviar configuraciones actuales (carpetas, tema, tipografía) a móvil/web vinculados
+    // 4. Enviar configuraciones actuales (carpetas, tema, tipografía) a móvil/web vinculados
     try {
       await syncPrefsWithOwnDevices();
     } catch (err) {
       warnings.push(`prefs: ${(err as Error).message}`);
     }
 
-    // 4. Actualizar Nube Cifrada Zero-Knowledge (omite subida si no hay cambios nuevos)
+    // 5. Subir copia cifrada actualizada si este dispositivo tiene cambios nuevos tras la fusión
     if (typeof navigator === "undefined" || navigator.onLine) {
       try {
         await uploadCloudVaultSnapshot(vault, api);
       } catch (err) {
-        warnings.push(`nube: ${(err as Error).message}`);
+        warnings.push(`subida nube: ${(err as Error).message}`);
       }
     }
 
-    // 5. Segundo pulso rápido para reflejar respuestas inmediatas y refrescar UI
+    // 6. Pulso final para reflejar cualquier respuesta inmediata y refrescar UI
     await syncNow();
     renderAll();
 
     btnSyncNow.textContent = "✅ Sincronizado";
     setGlobalStatus(
       warnings.length === 0
-        ? "✅ Móvil y Web sincronizados en tiempo real (chats, configuraciones y nube)."
-        : `✅ Sincronizado con avisos (${warnings.join(" | ")}).`,
+        ? `✅ Móvil y Web sincronizados${restoredSummary}.`
+        : `✅ Sincronizado${restoredSummary} con avisos (${warnings.join(" | ")}).`,
     );
   } catch (err) {
     btnSyncNow.textContent = "⚠️ Error";
