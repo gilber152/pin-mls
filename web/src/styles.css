@@ -4006,3 +4006,84 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-wipe-va
   display: none !important;
 }
 /* === PIN_HIDE_SETTINGS_OUTSIDE_END === */
+/* === PIN_GROUP_MODAL_AND_CLEAN_TOP_START === */
+/* Eliminar por completo la barra superior tachada (← Chats, buscador, Alias PIN, + Invitar grupo viejo) */
+html body #pin-step1-toolbar,
+html body #pin-step4-bar,
+html body [data-pin-mobile-collapsible="true"],
+html body.pin-mobile-menu-open #pin-step1-toolbar,
+html body.pin-mobile-menu-open #pin-step4-bar,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
+  display: none !important;
+}
+
+/* Forzar color rojo sólido en el botón ✕ de cierre del menú móvil */
+@media (max-width: 860px) {
+  html body.pin-mobile-menu-open #btn-mobile-menu-toggle {
+    background-color: #dc2626 !important;
+    background-image: none !important;
+    border: 1px solid #ef4444 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+  }
+}
+
+/* Estilos del modal + Invitar grupo con casillas */
+.pin-group-modal-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.35);
+  color: inherit;
+  font-size: 0.9rem;
+}
+
+.pin-group-contact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.pin-group-contact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.1);
+  cursor: pointer;
+}
+
+.pin-group-contact-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #2563eb;
+  flex-shrink: 0;
+}
+
+.pin-group-contact-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pin-group-contact-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-group-contact-pin {
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+/* === PIN_GROUP_MODAL_AND_CLEAN_TOP_END === */

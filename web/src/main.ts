@@ -4005,3 +4005,208 @@ document.getElementById('btn-open-settings')?.addEventListener('click', () => {
   openSettingsMenuModal();
 });
 /* === PIN_SETTINGS_MENU_END === */
+/* === PIN_GROUP_INVITE_MODAL_START === */
+async function collectContactsForGroupModal(): Promise<Array<{ pin: string; alias: string }>> {
+  const map = new Map<string, string>();
+  const pinRe = /\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/i;
+
+  const ownHeaderText = document.querySelector('.topbar-left')?.textContent ?? '';
+  const ownPin = ownHeaderText.match(pinRe)?.[0]?.toUpperCase() ?? '';
+
+  try {
+    const rawAliases: unknown = await Promise.resolve(loadPinAliases());
+    if (rawAliases instanceof Map) {
+      rawAliases.forEach((aliasVal, pinKey) => {
+        const cleanPin = String(pinKey ?? '').trim().toUpperCase();
+        if (cleanPin && cleanPin !== ownPin) {
+          map.set(cleanPin, String(aliasVal ?? '').trim());
+        }
+      });
+    } else if (rawAliases && typeof rawAliases === 'object') {
+      for (const [pinKey, aliasVal] of Object.entries(rawAliases as Record<string, unknown>)) {
+        const cleanPin = pinKey.trim().toUpperCase();
+        if (cleanPin && cleanPin !== ownPin) {
+          map.set(cleanPin, String(aliasVal ?? '').trim());
+        }
+      }
+    }
+  } catch {
+    // Continuar con lectura del DOM si falla la carga de alias
+  }
+
+  document.querySelectorAll<HTMLElement>('#list-chats .list-card').forEach((card) => {
+    const rawText = card.textContent ?? '';
+    const foundPin = (card.dataset.pin ?? rawText.match(pinRe)?.[0] ?? '').trim().toUpperCase();
+    if (!foundPin || foundPin === ownPin) return;
+    if (!map.has(foundPin)) {
+      const aliasEl = card.querySelector<HTMLElement>('.pin-alias-name, strong');
+      const aliasText = aliasEl?.textContent?.trim() ?? '';
+      map.set(foundPin, aliasText && aliasText.toUpperCase() !== foundPin ? aliasText : '');
+    }
+  });
+
+  return Array.from(map.entries())
+    .map(([pin, alias]) => ({ pin, alias }))
+    .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }));
+}
+
+async function openGroupInviteModal(): Promise<void> {
+  const existing = document.getElementById('pin-group-invite-modal-overlay');
+  if (existing) existing.remove();
+
+  document.body.classList.remove('pin-mobile-menu-open');
+
+  const overlay = document.createElement('div');
+  overlay.id = 'pin-group-invite-modal-overlay';
+  overlay.className = 'pin-msg-action-overlay';
+
+  const card = document.createElement('div');
+  card.className = 'pin-msg-action-card pin-folder-modal-card';
+
+  const title = document.createElement('div');
+  title.className = 'pin-msg-action-title';
+  title.textContent = '👥 + Invitar grupo';
+
+  const groupNameInput = document.createElement('input');
+  groupNameInput.type = 'text';
+  groupNameInput.className = 'pin-group-modal-input';
+  groupNameInput.placeholder = 'Nombre del grupo (ej. Familia, Trabajo...)';
+  groupNameInput.maxLength = 60;
+  groupNameInput.autocomplete = 'off';
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'pin-group-modal-input';
+  searchInput.placeholder = 'Buscar contacto por alias o PIN...';
+  searchInput.autocomplete = 'off';
+
+  const counterEl = document.createElement('div');
+  counterEl.className = 'muted-small';
+  counterEl.textContent = 'Seleccionados: 0';
+
+  const listWrap = document.createElement('div');
+  listWrap.className = 'pin-group-contact-list';
+
+  const statusEl = document.createElement('div');
+  statusEl.className = 'muted-small';
+  statusEl.style.minHeight = '18px';
+
+  const contacts = await collectContactsForGroupModal();
+  const selectedPins = new Set<string>();
+
+  const updateCounter = () => {
+    counterEl.textContent = `Seleccionados: ${selectedPins.size}`;
+  };
+
+  const renderContacts = (query: string) => {
+    listWrap.innerHTML = '';
+    const q = query.trim().toLowerCase();
+    const filtered = contacts.filter(
+      (c) => !q || c.pin.toLowerCase().includes(q) || c.alias.toLowerCase().includes(q),
+    );
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'muted-small';
+      empty.style.padding = '10px 4px';
+      empty.textContent = contacts.length === 0
+        ? 'Aún no tienes contactos guardados. Invita un PIN primero para que aparezca aquí.'
+        : 'No se encontraron contactos con ese filtro.';
+      listWrap.appendChild(empty);
+      return;
+    }
+
+    for (const c of filtered) {
+      const row = document.createElement('label');
+      row.className = 'pin-group-contact-row';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = c.pin;
+      cb.checked = selectedPins.has(c.pin);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedPins.add(c.pin);
+        else selectedPins.delete(c.pin);
+        updateCounter();
+      });
+
+      const info = document.createElement('div');
+      info.className = 'pin-group-contact-info';
+
+      const primary = document.createElement('span');
+      primary.className = 'pin-group-contact-name';
+      primary.textContent = c.alias || c.pin;
+
+      info.appendChild(primary);
+      if (c.alias) {
+        const sub = document.createElement('span');
+        sub.className = 'pin-group-contact-pin';
+        sub.textContent = c.pin;
+        info.appendChild(sub);
+      }
+
+      row.append(cb, info);
+      listWrap.appendChild(row);
+    }
+  };
+
+  searchInput.addEventListener('input', () => renderContacts(searchInput.value));
+  renderContacts('');
+
+  const createBtn = document.createElement('button');
+  createBtn.type = 'button';
+  createBtn.className = 'pin-msg-action-btn is-primary';
+  createBtn.textContent = 'Crear grupo e invitar';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pin-msg-action-btn is-cancel';
+  closeBtn.textContent = 'Cerrar';
+  closeBtn.addEventListener('click', () => overlay.remove());
+
+  createBtn.addEventListener('click', async () => {
+    const groupName = groupNameInput.value.trim();
+    const pins = Array.from(selectedPins);
+
+    if (!groupName) {
+      statusEl.textContent = 'Escribe un nombre para el grupo.';
+      groupNameInput.focus();
+      return;
+    }
+    if (pins.length === 0) {
+      statusEl.textContent = 'Selecciona al menos un contacto de la lista.';
+      return;
+    }
+
+    createBtn.disabled = true;
+    closeBtn.disabled = true;
+    try {
+      for (let i = 0; i < pins.length; i++) {
+        const pin = pins[i];
+        statusEl.textContent = `Enviando invitación (${i + 1}/${pins.length}) a ${pin}...`;
+        if (typeof sendInvite === 'function') {
+          await sendInvite(pin, `Grupo: ${groupName}`);
+        }
+      }
+      statusEl.textContent = `✅ Grupo "${groupName}" enviado a ${pins.length} contacto(s).`;
+      window.setTimeout(() => overlay.remove(), 900);
+    } catch (err) {
+      statusEl.textContent = `Error al invitar: ${(err as Error).message}`;
+      createBtn.disabled = false;
+      closeBtn.disabled = false;
+    }
+  });
+
+  card.append(title, groupNameInput, searchInput, counterEl, listWrap, statusEl, createBtn, closeBtn);
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay && !createBtn.disabled) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+  groupNameInput.focus();
+}
+
+document.getElementById('btn-open-group-invite')?.addEventListener('click', () => {
+  void openGroupInviteModal();
+});
+/* === PIN_GROUP_INVITE_MODAL_END === */
