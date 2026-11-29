@@ -3926,6 +3926,8 @@ function openSettingsMenuModal(): void {
     return btn;
   };
 
+  const btnCloud = makeAction('☁️ Nube cifrada', 'btn-open-cloud-vault');
+  const btnDevices = makeAction('📱 Dispositivos', 'btn-open-devices');
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
   const btnLogout = makeAction('🚪 Salir de la sesión', 'btn-logout-session');
   const btnWipe = makeAction('🗑️ Borrar bóveda', 'btn-wipe-vault', 'is-danger');
@@ -3936,7 +3938,7 @@ function openSettingsMenuModal(): void {
   closeBtn.textContent = 'Cerrar';
   closeBtn.addEventListener('click', () => overlay.remove());
 
-  card.append(title, btnSafe, btnLogout, btnWipe, closeBtn);
+  card.append(title, btnCloud, btnDevices, btnSafe, btnLogout, btnWipe, closeBtn);
   overlay.appendChild(card);
   overlay.addEventListener('click', (ev) => {
     if (ev.target === overlay) overlay.remove();

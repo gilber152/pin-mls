@@ -3882,6 +3882,8 @@ body.pin-mobile-chat-open .chat-header,
 }
 
 /* Ocultar Safe Backup, Salir y Borrar bóveda de la barra (ahora viven dentro de ⚙️ Configuración) */
+.topbar-actions #btn-open-cloud-vault,
+.topbar-actions #btn-open-devices,
 .topbar-actions #btn-open-safe,
 .topbar-actions #btn-logout-session,
 .topbar-actions #btn-wipe-vault {
