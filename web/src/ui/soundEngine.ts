@@ -29,8 +29,8 @@ function createMasterOutput(ctx: AudioContext, now: number): AudioNode {
   return comp;
 }
 
-/** 1. Notificación de mensaje ("Software interface back" — alerta triple larga, ganancia 0.82) */
-export function playMessageSound(): void {
+/** Alerta triple ascendente original (ganancia 0.82 con compresor + vibración [220, 90, 220]) */
+function playOriginalTripleAlert(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
 
@@ -39,38 +39,37 @@ export function playMessageSound(): void {
     const out = createMasterOutput(ctx, now);
 
     const notes = [
-      { freq: 987.77, harm: 1479.98, start: 0.0, dur: 0.18 },
-      { freq: 880.0, harm: 1318.51, start: 0.21, dur: 0.18 },
-      { freq: 659.25, harm: 987.77, start: 0.42, dur: 0.30 },
+      { freq: 880, harm: 1318.51, start: 0.0, duration: 0.18 },
+      { freq: 1174.66, harm: 1760, start: 0.21, duration: 0.18 },
+      { freq: 1567.98, harm: 2093, start: 0.42, duration: 0.30 },
     ];
 
     for (const n of notes) {
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
-      const sub2 = ctx.createGain();
+      const subGain2 = ctx.createGain();
       const gain = ctx.createGain();
 
       osc1.type = 'triangle';
       osc2.type = 'sine';
       osc1.frequency.setValueAtTime(n.freq, now + n.start);
-      osc1.frequency.exponentialRampToValueAtTime(n.freq * 0.97, now + n.start + n.dur);
       osc2.frequency.setValueAtTime(n.harm, now + n.start);
-      sub2.gain.setValueAtTime(0.4, now + n.start);
+      subGain2.gain.setValueAtTime(0.45, now + n.start);
 
       gain.gain.setValueAtTime(0.0001, now + n.start);
       gain.gain.exponentialRampToValueAtTime(0.82, now + n.start + 0.015);
-      gain.gain.setValueAtTime(0.76, now + n.start + Math.max(0.03, n.dur - 0.05));
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+      gain.gain.setValueAtTime(0.75, now + n.start + Math.max(0.03, n.duration - 0.05));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.duration);
 
       osc1.connect(gain);
-      osc2.connect(sub2);
-      sub2.connect(gain);
+      osc2.connect(subGain2);
+      subGain2.connect(gain);
       gain.connect(out);
 
       osc1.start(now + n.start);
       osc2.start(now + n.start);
-      osc1.stop(now + n.start + n.dur + 0.02);
-      osc2.stop(now + n.start + n.dur + 0.02);
+      osc1.stop(now + n.start + n.duration + 0.02);
+      osc2.stop(now + n.start + n.duration + 0.02);
     }
 
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -81,56 +80,14 @@ export function playMessageSound(): void {
   }
 }
 
-/** 2. Notificación de invitación entrante ("Software interface remove" — alerta triple larga, ganancia 0.82) */
+/** 1. Notificación de mensaje */
+export function playMessageSound(): void {
+  playOriginalTripleAlert();
+}
+
+/** 2. Notificación de invitación entrante */
 export function playInviteSound(): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
-  try {
-    const now = ctx.currentTime;
-    const out = createMasterOutput(ctx, now);
-
-    const notes = [
-      { freqStart: 783.99, freqEnd: 659.25, start: 0.0, dur: 0.18 },
-      { freqStart: 659.25, freqEnd: 523.25, start: 0.21, dur: 0.18 },
-      { freqStart: 523.25, freqEnd: 392.0, start: 0.42, dur: 0.30 },
-    ];
-
-    for (const n of notes) {
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const sub2 = ctx.createGain();
-      const gain = ctx.createGain();
-
-      osc1.type = 'triangle';
-      osc2.type = 'sine';
-      osc1.frequency.setValueAtTime(n.freqStart, now + n.start);
-      osc1.frequency.exponentialRampToValueAtTime(n.freqEnd, now + n.start + n.dur);
-      osc2.frequency.setValueAtTime(n.freqStart * 1.5, now + n.start);
-      sub2.gain.setValueAtTime(0.35, now + n.start);
-
-      gain.gain.setValueAtTime(0.0001, now + n.start);
-      gain.gain.exponentialRampToValueAtTime(0.82, now + n.start + 0.015);
-      gain.gain.setValueAtTime(0.76, now + n.start + Math.max(0.03, n.dur - 0.05));
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
-
-      osc1.connect(gain);
-      osc2.connect(sub2);
-      sub2.connect(gain);
-      gain.connect(out);
-
-      osc1.start(now + n.start);
-      osc2.start(now + n.start);
-      osc1.stop(now + n.start + n.dur + 0.02);
-      osc2.stop(now + n.start + n.dur + 0.02);
-    }
-
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([220, 90, 220]);
-    }
-  } catch {
-    // Ignorar si el navegador bloquea audio sin gesto previo
-  }
+  playOriginalTripleAlert();
 }
 
 /** 3. Timbre de llamada entrante ("Waiting ringtone" — ganancia 0.85 en bucle continuo + vibración intensa) */
