@@ -2004,24 +2004,49 @@ class SoundAndNotificationController {
         await ctx.resume();
       }
       const now = ctx.currentTime;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, now);
+      compressor.knee.setValueAtTime(12, now);
+      compressor.ratio.setValueAtTime(12, now);
+      compressor.attack.setValueAtTime(0.003, now);
+      compressor.release.setValueAtTime(0.15, now);
+      compressor.connect(ctx.destination);
+
       const notes = [
-        { freq: 784, start: 0, duration: 0.08 },
-        { freq: 1046.5, start: 0.09, duration: 0.13 },
+        { freq: 880, harm: 1318.51, start: 0.0, duration: 0.18 },
+        { freq: 1174.66, harm: 1760, start: 0.21, duration: 0.18 },
+        { freq: 1567.98, harm: 2093, start: 0.42, duration: 0.30 },
       ];
       for (const n of notes) {
-        const osc = ctx.createOscillator();
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const subGain2 = ctx.createGain();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(n.freq, now + n.start);
+
+        osc1.type = 'triangle';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(n.freq, now + n.start);
+        osc2.frequency.setValueAtTime(n.harm, now + n.start);
+        subGain2.gain.setValueAtTime(0.45, now + n.start);
 
         gain.gain.setValueAtTime(0.0001, now + n.start);
-        gain.gain.exponentialRampToValueAtTime(0.28, now + n.start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.82, now + n.start + 0.015);
+        gain.gain.setValueAtTime(0.75, now + n.start + Math.max(0.03, n.duration - 0.05));
         gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.duration);
 
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + n.start);
-        osc.stop(now + n.start + n.duration + 0.02);
+        osc1.connect(gain);
+        osc2.connect(subGain2);
+        subGain2.connect(gain);
+        gain.connect(compressor);
+
+        osc1.start(now + n.start);
+        osc2.start(now + n.start);
+        osc1.stop(now + n.start + n.duration + 0.02);
+        osc2.stop(now + n.start + n.duration + 0.02);
+      }
+
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([220, 90, 220]);
       }
     } catch {
       // Ignorado si el navegador bloquea el audio
