@@ -171,26 +171,82 @@ function normalizePinKey(pin: string): string {
 
 export async function loadPinAliases(): Promise<PinAliasMap> {
   const db = await openDb();
-  return new Promise((resolve, reject) => {
+  const { map, duplicateKeysToDelete, canonicalToWrite } = await new Promise<{
+    map: PinAliasMap;
+    duplicateKeysToDelete: string[];
+    canonicalToWrite: Array<[string, string]>;
+  }>((resolve, reject) => {
     const tx = db.transaction(ALIAS_STORE, 'readonly');
     const req = tx.objectStore(ALIAS_STORE).getAll();
     const keysReq = tx.objectStore(ALIAS_STORE).getAllKeys();
     tx.oncomplete = () => {
-      const map: PinAliasMap = {};
+      const grouped = new Map<string, { canonical: string; alias: string; rawKeys: string[]; hasCanonicalKey: boolean }>();
       const keys = keysReq.result ?? [];
       const vals = req.result ?? [];
+
       for (let i = 0; i < keys.length; i++) {
-        const key = String(keys[i]);
-        if (key === PREFS_KEY) continue;
+        const rawKey = String(keys[i]);
+        if (rawKey === PREFS_KEY) continue;
         const val = vals[i];
-        if (typeof val === 'string' && val.trim().length > 0) {
-          map[normalizePinKey(key)] = val.trim();
+        const cleanAlias = typeof val === 'string' ? val.trim() : '';
+        const compact = rawKey.toUpperCase().replace(/^PIN\s+/i, '').replace(/[^A-Z0-9]/g, '');
+        if (!compact) continue;
+        const canonical = compact.length === 8 ? `${compact.slice(0, 4)}-${compact.slice(4)}` : compact;
+        const isExactCanonical = rawKey === canonical;
+
+        let entry = grouped.get(compact);
+        if (!entry) {
+          entry = { canonical, alias: cleanAlias, rawKeys: [rawKey], hasCanonicalKey: isExactCanonical };
+          grouped.set(compact, entry);
+        } else {
+          entry.rawKeys.push(rawKey);
+          if (isExactCanonical) entry.hasCanonicalKey = true;
+          if (cleanAlias && (!entry.alias || isExactCanonical)) {
+            entry.alias = cleanAlias;
+          }
         }
       }
-      resolve(map);
+
+      const map: PinAliasMap = {};
+      const duplicateKeysToDelete: string[] = [];
+      const canonicalToWrite: Array<[string, string]> = [];
+
+      for (const entry of grouped.values()) {
+        if (!entry.alias) {
+          for (const rk of entry.rawKeys) duplicateKeysToDelete.push(rk);
+          continue;
+        }
+        map[normalizePinKey(entry.canonical)] = entry.alias;
+        const needsCleanup = entry.rawKeys.length > 1 || !entry.hasCanonicalKey;
+        if (needsCleanup) {
+          for (const rk of entry.rawKeys) {
+            if (rk !== entry.canonical) duplicateKeysToDelete.push(rk);
+          }
+          canonicalToWrite.push([entry.canonical, entry.alias]);
+        }
+      }
+
+      resolve({ map, duplicateKeysToDelete, canonicalToWrite });
     };
     tx.onerror = () => reject(tx.error);
   });
+
+  if (duplicateKeysToDelete.length > 0 || canonicalToWrite.length > 0) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(ALIAS_STORE, 'readwrite');
+        const store = tx.objectStore(ALIAS_STORE);
+        for (const oldKey of duplicateKeysToDelete) store.delete(oldKey);
+        for (const [canonKey, aliasVal] of canonicalToWrite) store.put(aliasVal, canonKey);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // Si falla la limpieza en segundo plano, igualmente devolvemos el mapa deduplicado
+    }
+  }
+
+  return map;
 }
 
 export async function setPinAlias(pin: string, alias: string): Promise<PinAliasMap> {
