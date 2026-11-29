@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "node -e \"const fs=require('fs');fs.mkdirSync('public',{recursive:true});fs.writeFileSync('public/version.json',JSON.stringify({version:Date.now()}))\" && tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173"
   },
   "devDependencies": {

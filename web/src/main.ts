@@ -4326,3 +4326,81 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") triggerRealtimeFocusSync();
 });
 /* === PIN_FULL_SYNC_ALL_END === */
+/* === PIN_AUTO_UPDATER_START === */
+const PIN_APP_VERSION_KEY = "pin_mls_deployed_version_v1";
+let pinUpdateCheckInFlight = false;
+let pinReloadingForUpdate = false;
+
+async function clearStaticCachesOnly(): Promise<void> {
+  try {
+    if ("caches" in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k)));
+    }
+  } catch {
+    // Ignorar si el navegador restringe CacheStorage
+  }
+
+  try {
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {
+    // Ignorar si no hay Service Worker activo
+  }
+}
+
+async function checkForRemoteAppUpdate(): Promise<void> {
+  if (pinUpdateCheckInFlight || pinReloadingForUpdate) return;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  pinUpdateCheckInFlight = true;
+
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { version?: number | string };
+    const remoteVersion = data?.version ? String(data.version) : "";
+    if (!remoteVersion) return;
+
+    const localVersion = localStorage.getItem(PIN_APP_VERSION_KEY);
+    if (!localVersion) {
+      localStorage.setItem(PIN_APP_VERSION_KEY, remoteVersion);
+      return;
+    }
+
+    if (localVersion !== remoteVersion) {
+      pinReloadingForUpdate = true;
+      localStorage.setItem(PIN_APP_VERSION_KEY, remoteVersion);
+      setGlobalStatus("🔄 Nueva actualización disponible. Actualizando dispositivo…");
+      await clearStaticCachesOnly();
+      window.location.reload();
+    }
+  } catch {
+    // Silencioso si hay caída temporal de red
+  } finally {
+    pinUpdateCheckInFlight = false;
+  }
+}
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (pinReloadingForUpdate) return;
+    pinReloadingForUpdate = true;
+    window.location.reload();
+  });
+}
+
+// Verificar al arrancar, al volver a la app y cada 2 minutos
+window.setTimeout(() => { void checkForRemoteAppUpdate(); }, 2500);
+window.setInterval(() => { void checkForRemoteAppUpdate(); }, 120000);
+window.addEventListener("focus", () => { void checkForRemoteAppUpdate(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void checkForRemoteAppUpdate();
+  }
+});
+/* === PIN_AUTO_UPDATER_END === */
