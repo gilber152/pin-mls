@@ -4132,3 +4132,108 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   }
 }
 /* === PIN_DESKTOP_WEB_PARITY_END === */
+/* === PIN_GROUP_MODAL_READABILITY_START === */
+#pin-group-invite-modal-overlay .pin-msg-action-card {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1px solid #334155 !important;
+  gap: 10px !important;
+}
+
+#pin-group-invite-modal-overlay .pin-msg-action-title {
+  color: #ffffff !important;
+  font-size: 1.05rem !important;
+  font-weight: 700 !important;
+  text-align: left !important;
+}
+
+#pin-group-invite-modal-overlay .muted-small {
+  color: #cbd5e1 !important;
+  font-size: 0.84rem !important;
+  text-align: left !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-modal-input {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 10px 12px !important;
+  border-radius: 10px !important;
+  border: 1px solid #475569 !important;
+  background: #1e293b !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-size: 0.92rem !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-modal-input::placeholder {
+  color: #94a3b8 !important;
+  opacity: 1 !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  max-height: 260px !important;
+  overflow-y: auto !important;
+  padding: 8px 4px !important;
+  border-top: 1px solid #334155 !important;
+  border-bottom: 1px solid #334155 !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 12px !important;
+  padding: 10px 12px !important;
+  border-radius: 10px !important;
+  background: #1e293b !important;
+  border: 1px solid #334155 !important;
+  color: #ffffff !important;
+  text-align: left !important;
+  cursor: pointer !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-row:has(input:checked) {
+  background: rgba(37, 99, 235, 0.25) !important;
+  border-color: #3b82f6 !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-row input[type="checkbox"] {
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  accent-color: #3b82f6 !important;
+  margin: 0 !important;
+  flex-shrink: 0 !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-info {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 2px !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-name {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+  font-size: 0.95rem !important;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100% !important;
+}
+
+#pin-group-invite-modal-overlay .pin-group-contact-pin {
+  color: #cbd5e1 !important;
+  font-size: 0.8rem !important;
+  line-height: 1.2 !important;
+  opacity: 1 !important;
+  letter-spacing: 0.03em !important;
+}
+/* === PIN_GROUP_MODAL_READABILITY_END === */
