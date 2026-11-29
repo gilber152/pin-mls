@@ -3876,12 +3876,19 @@ body.pin-mobile-chat-open .chat-header,
 }
 /* === PIN_MOBILE_CHAT_HEADER_THEME_END === */
 /* === PIN_MOBILE_MENU_CLEANUP_START === */
-/* Quitar botón redundante "← Chats" del menú desplegable móvil */
+/* Quitar botón redundante "← Chats" del menú móvil */
 #pin-btn-mobile-back {
   display: none !important;
 }
 
-/* Botón ✕ discreto fijo en la primera línea a la derecha */
+/* Ocultar Safe Backup, Salir y Borrar bóveda de la barra (ahora viven dentro de ⚙️ Configuración) */
+.topbar-actions #btn-open-safe,
+.topbar-actions #btn-logout-session,
+.topbar-actions #btn-wipe-vault {
+  display: none !important;
+}
+
+/* Botón ✕ en color rojo fijo en la primera línea a la derecha */
 @media (max-width: 860px) {
   body.pin-mobile-menu-open .topbar,
   body.pin-mobile-menu-open [data-pin-mobile-main-header="true"] {
@@ -3897,10 +3904,10 @@ body.pin-mobile-chat-open .chat-header,
     top: calc(8px + env(safe-area-inset-top)) !important;
     right: 10px !important;
     z-index: 50 !important;
-    background: rgba(148, 163, 184, 0.16) !important;
-    border: 1px solid rgba(148, 163, 184, 0.35) !important;
-    color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
-    -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+    background: #dc2626 !important;
+    border: 1px solid #ef4444 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
     width: 34px !important;
     min-width: 34px !important;
     height: 34px !important;
@@ -3912,8 +3919,8 @@ body.pin-mobile-chat-open .chat-header,
     align-items: center !important;
     justify-content: center !important;
     font-size: 0.95rem !important;
-    font-weight: 700 !important;
-    box-shadow: none !important;
+    font-weight: 800 !important;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35) !important;
   }
 }
 /* === PIN_MOBILE_MENU_CLEANUP_END === */

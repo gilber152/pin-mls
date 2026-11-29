@@ -3896,3 +3896,55 @@ function installOfflineAndLiteModeHooks(): void {
 
 installOfflineAndLiteModeHooks();
 /* === PIN_OFFLINE_OUTBOX_AND_LITE_END === */
+/* === PIN_SETTINGS_MENU_START === */
+function openSettingsMenuModal(): void {
+  const existing = document.getElementById('pin-settings-modal-overlay');
+  if (existing) existing.remove();
+
+  document.body.classList.remove('pin-mobile-menu-open');
+
+  const overlay = document.createElement('div');
+  overlay.id = 'pin-settings-modal-overlay';
+  overlay.className = 'pin-msg-action-overlay';
+
+  const card = document.createElement('div');
+  card.className = 'pin-msg-action-card pin-folder-modal-card';
+
+  const title = document.createElement('div');
+  title.className = 'pin-msg-action-title';
+  title.textContent = '⚙️ Configuración';
+
+  const makeAction = (label: string, targetId: string, extraClass = '') => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pin-msg-action-btn ${extraClass}`.trim();
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      overlay.remove();
+      document.getElementById(targetId)?.click();
+    });
+    return btn;
+  };
+
+  const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
+  const btnLogout = makeAction('🚪 Salir de la sesión', 'btn-logout-session');
+  const btnWipe = makeAction('🗑️ Borrar bóveda', 'btn-wipe-vault', 'is-danger');
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pin-msg-action-btn is-cancel';
+  closeBtn.textContent = 'Cerrar';
+  closeBtn.addEventListener('click', () => overlay.remove());
+
+  card.append(title, btnSafe, btnLogout, btnWipe, closeBtn);
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (ev) => {
+    if (ev.target === overlay) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+}
+
+document.getElementById('btn-open-settings')?.addEventListener('click', () => {
+  openSettingsMenuModal();
+});
+/* === PIN_SETTINGS_MENU_END === */
