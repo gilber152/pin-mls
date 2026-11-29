@@ -4087,3 +4087,48 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   opacity: 0.75;
 }
 /* === PIN_GROUP_MODAL_AND_CLEAN_TOP_END === */
+/* === PIN_DESKTOP_WEB_PARITY_START === */
+@media (min-width: 861px) {
+  .topbar {
+    background: var(--pin-panel-bg, var(--panel)) !important;
+    color: var(--pin-panel-fg, var(--text)) !important;
+    border-bottom: 1px solid var(--pin-border, var(--border)) !important;
+    padding: 10px 18px !important;
+    gap: 12px !important;
+  }
+
+  .topbar-actions {
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+
+  .topbar-actions > button:not(#btn-mobile-menu-toggle) {
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 12px !important;
+    border-radius: 10px !important;
+    font-size: 0.84rem !important;
+    font-weight: 600 !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+  }
+
+  #btn-mobile-menu-toggle {
+    display: none !important;
+  }
+
+  .pin-msg-action-card.pin-folder-modal-card {
+    max-width: 440px !important;
+    width: 100% !important;
+    border-radius: 16px !important;
+  }
+}
+/* === PIN_DESKTOP_WEB_PARITY_END === */

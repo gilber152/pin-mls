@@ -2863,6 +2863,7 @@ function tryHandleIncomingPrefsSync(grp: VaultGroup, rawText: string): boolean {
 
   if (rec['folders']) applySyncedFoldersState(rec['folders']);
   if (rec['theme']) applySyncedThemePrefs(rec['theme']);
+  renderAll();
   return true;
 }
 
@@ -4212,6 +4213,7 @@ document.getElementById('btn-open-group-invite')?.addEventListener('click', () =
 /* === PIN_GROUP_INVITE_MODAL_END === */
 /* === PIN_FULL_SYNC_ALL_START === */
 let fullSyncInFlight = false;
+let lastFocusSyncAt = 0;
 
 async function fullSyncAllDevices(): Promise<void> {
   if (!vault) {
@@ -4224,7 +4226,7 @@ async function fullSyncAllDevices(): Promise<void> {
   const prevLabel = btnSyncNow.textContent || "Sincronizar";
   btnSyncNow.disabled = true;
   btnSyncNow.textContent = "⏳ Sincronizando…";
-  setGlobalStatus("Sincronizando mensajes, dispositivos y configuraciones…");
+  setGlobalStatus("Sincronizando chats, dispositivos (móvil/web) y configuraciones…");
 
   const warnings: string[] = [];
 
@@ -4232,14 +4234,28 @@ async function fullSyncAllDevices(): Promise<void> {
     // 1. Descargar mensajes, invitaciones y preferencias entrantes desde el servidor
     await syncNow();
 
-    // 2. Enviar configuraciones actuales (carpetas, tema, tipografía) a móvil/web vinculados
+    // 2. Vincular dispositivos hermanos activos (móvil <-> web del mismo PIN) en todos los chats activos
+    try {
+      const devList = await api.listDevices(vault);
+      const activeSiblingIds = devList.devices
+        .filter((d) => !d.isCurrent && d.status === "active")
+        .map((d) => d.deviceId);
+
+      for (const siblingId of activeSiblingIds) {
+        await syncSiblingDeviceIntoAllGroups(siblingId, () => {}, 1);
+      }
+    } catch (err) {
+      warnings.push(`grupos: ${(err as Error).message}`);
+    }
+
+    // 3. Enviar configuraciones actuales (carpetas, tema, tipografía) a móvil/web vinculados
     try {
       await syncPrefsWithOwnDevices();
     } catch (err) {
       warnings.push(`prefs: ${(err as Error).message}`);
     }
 
-    // 3. Actualizar Nube Cifrada Zero-Knowledge (omite subida si no hay cambios nuevos)
+    // 4. Actualizar Nube Cifrada Zero-Knowledge (omite subida si no hay cambios nuevos)
     if (typeof navigator === "undefined" || navigator.onLine) {
       try {
         await uploadCloudVaultSnapshot(vault, api);
@@ -4248,14 +4264,14 @@ async function fullSyncAllDevices(): Promise<void> {
       }
     }
 
-    // 4. Segundo pulso rápido para reflejar cualquier respuesta inmediata y refrescar UI
+    // 5. Segundo pulso rápido para reflejar respuestas inmediatas y refrescar UI
     await syncNow();
     renderAll();
 
     btnSyncNow.textContent = "✅ Sincronizado";
     setGlobalStatus(
       warnings.length === 0
-        ? "✅ Todo sincronizado en tiempo real (mensajes, configuraciones y nube)."
+        ? "✅ Móvil y Web sincronizados en tiempo real (chats, configuraciones y nube)."
         : `✅ Sincronizado con avisos (${warnings.join(" | ")}).`,
     );
   } catch (err) {
@@ -4269,4 +4285,20 @@ async function fullSyncAllDevices(): Promise<void> {
     }, 1800);
   }
 }
+
+// Sincronización automática ligera al volver a la pestaña (Móvil <-> Web en tiempo real)
+function triggerRealtimeFocusSync(): void {
+  if (!vault || syncInFlight || fullSyncInFlight) return;
+  const now = Date.now();
+  if (now - lastFocusSyncAt < 4000) return;
+  lastFocusSyncAt = now;
+  void syncNow().then(() => {
+    if (vault) renderAll();
+  });
+}
+
+window.addEventListener("focus", () => triggerRealtimeFocusSync());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") triggerRealtimeFocusSync();
+});
 /* === PIN_FULL_SYNC_ALL_END === */
