@@ -3845,3 +3845,33 @@ body.pin-mobile-chat-open #form-send-msg #input-msg,
   -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
 }
 /* === PIN_MOBILE_COMPOSER_THEME_END === */
+/* === PIN_MOBILE_CHAT_HEADER_THEME_START === */
+body.pin-mobile-chat-open .chat-header,
+#chat-active .chat-header,
+.chat-header {
+  background: var(--pin-panel-bg, var(--panel, #121933)) !important;
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28) !important;
+}
+
+.chat-header #active-chat-title,
+.chat-header strong,
+.chat-header .pin-alias-name {
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+}
+
+.chat-header #active-chat-meta,
+.chat-header .muted-small {
+  color: var(--muted, #93a4cc) !important;
+  -webkit-text-fill-color: var(--muted, #93a4cc) !important;
+  opacity: 0.9 !important;
+}
+
+.chat-header button:not(.btn-primary):not(.btn-danger) {
+  background: rgba(148, 163, 184, 0.16) !important;
+  border: 1px solid rgba(148, 163, 184, 0.35) !important;
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+}
+/* === PIN_MOBILE_CHAT_HEADER_THEME_END === */
