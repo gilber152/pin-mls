@@ -3930,27 +3930,7 @@ html body.pin-mobile-menu-open #btn-wipe-vault {
     box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35) !important;
   }
 }
-/* === PIN_MOBILE_MENU_CLEANUP_END === */
-/* === PIN_HIDE_SETTINGS_OUTSIDE_START === */
-html body #btn-open-cloud-vault,
-html body #btn-open-devices,
-html body #btn-open-safe,
-html body #btn-logout-session,
-html body #btn-wipe-vault,
-html body.pin-mobile-menu-open #btn-open-cloud-vault,
-html body.pin-mobile-menu-open #btn-open-devices,
-html body.pin-mobile-menu-open #btn-open-safe,
-html body.pin-mobile-menu-open #btn-logout-session,
-html body.pin-mobile-menu-open #btn-wipe-vault,
-html body .topbar-actions #btn-open-cloud-vault,
-html body .topbar-actions #btn-open-devices,
-html body .topbar-actions #btn-open-safe,
-html body .topbar-actions #btn-logout-session,
-html body .topbar-actions #btn-wipe-vault {
-  display: none !important;
-}
-/* === PIN_HIDE_SETTINGS_OUTSIDE_END === */
-/* === PIN_MOBILE_MENU_STD_BUTTONS_START === */
+/* === PIN_MOBILE_MENU_CLEANUP_END === *//* === PIN_MOBILE_MENU_STD_BUTTONS_START === */
 @media (max-width: 860px) {
   body.pin-mobile-menu-open .topbar-actions {
     display: grid !important;
@@ -4007,3 +3987,22 @@ html body .topbar-actions #btn-wipe-vault {
   }
 }
 /* === PIN_MOBILE_MENU_STD_BUTTONS_END === */
+/* === PIN_HIDE_SETTINGS_OUTSIDE_START === */
+html body #btn-open-cloud-vault,
+html body #btn-open-devices,
+html body #btn-open-safe,
+html body #btn-logout-session,
+html body #btn-wipe-vault,
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-cloud-vault,
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-devices,
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-safe,
+html body.pin-mobile-menu-open .topbar-actions > #btn-logout-session,
+html body.pin-mobile-menu-open .topbar-actions > #btn-wipe-vault,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-open-cloud-vault,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-open-devices,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-open-safe,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-logout-session,
+html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] #btn-wipe-vault {
+  display: none !important;
+}
+/* === PIN_HIDE_SETTINGS_OUTSIDE_END === */
