@@ -3816,3 +3816,32 @@ body.pin-theme-custom .msg-bubble.theirs {
   }
 }
 /* === PIN_MOBILE_COMPOSER_LAYOUT_END === */
+/* === PIN_MOBILE_COMPOSER_THEME_START === */
+body.pin-mobile-chat-open #form-send-msg,
+#form-send-msg {
+  background: var(--pin-panel-bg, var(--panel, #121933)) !important;
+  border-top: 1px solid rgba(148, 163, 184, 0.28) !important;
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+}
+
+body.pin-mobile-chat-open #form-send-msg #input-msg,
+#form-send-msg #input-msg {
+  background: var(--pin-chat-bg, var(--bg, #0b1020)) !important;
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  border: 1.5px solid rgba(148, 163, 184, 0.42) !important;
+}
+
+#form-send-msg #input-msg::placeholder {
+  color: var(--muted, #93a4cc) !important;
+  opacity: 0.85 !important;
+}
+
+#form-send-msg #btn-toggle-silent-msg:not(.is-active),
+#form-send-msg #btn-schedule-msg {
+  background: rgba(148, 163, 184, 0.18) !important;
+  border: 1.5px solid rgba(148, 163, 184, 0.42) !important;
+  color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+  -webkit-text-fill-color: var(--pin-panel-fg, var(--text, #e8eefc)) !important;
+}
+/* === PIN_MOBILE_COMPOSER_THEME_END === */
