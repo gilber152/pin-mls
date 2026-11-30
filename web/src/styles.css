@@ -4389,3 +4389,48 @@ body.pin-direct-chat-active .pin-chat-hidden-prev {
     flex: 1 1 auto !important;
   }
 }
+
+/* === MR GIL CONTACT LONG-PRESS MENU === */
+.pin-contact-info {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+
+.pin-contact-longpress-menu {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-top: -2px;
+  border-radius: 10px;
+  background: #172033;
+  border: 1px solid #60a5fa;
+  justify-content: flex-end;
+}
+
+.pin-contact-menu-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: #ffffff;
+}
+
+.pin-contact-menu-btn--edit {
+  background: #2563eb;
+}
+
+.pin-contact-menu-btn--edit:hover {
+  background: #1d4ed8;
+}
+
+.pin-contact-menu-btn--delete {
+  background: #dc2626;
+}
+
+.pin-contact-menu-btn--delete:hover {
+  background: #b91c1c;
+}

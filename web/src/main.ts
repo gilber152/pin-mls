@@ -5042,6 +5042,122 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     return true;
   };
 
+  const triggerEditAliasForContact = async (pin: string, currentAlias: string, panel: HTMLElement) => {
+    const w = window as unknown as { pinSetAlias?: (p: string, a: string) => Promise<void> };
+    const nextAlias = window.prompt(`Editar alias para ${pin}:`, currentAlias || '');
+    if (nextAlias === null) return;
+    const trimmed = nextAlias.trim();
+    if (typeof w.pinSetAlias === 'function') {
+      await w.pinSetAlias(pin, trimmed);
+    } else {
+      const aliasBtn = document.getElementById('pin-btn-edit-alias') as HTMLButtonElement | null;
+      if (aliasBtn) aliasBtn.click();
+    }
+    window.dispatchEvent(new CustomEvent('pin:contacts-updated'));
+    await renderPanel(panel);
+  };
+
+  const triggerDeleteContact = async (pin: string, alias: string, panel: HTMLElement) => {
+    const label = alias ? `${alias} (${pin})` : pin;
+    const ok = window.confirm(`¿Eliminar el contacto ${label}?`);
+    if (!ok) return;
+    window.dispatchEvent(new CustomEvent('pin:delete-contact', { detail: { pin } }));
+    window.setTimeout(() => {
+      void renderPanel(panel);
+    }, 150);
+  };
+
+  const toggleContactLongPressMenu = (
+    panel: HTMLElement,
+    row: HTMLElement,
+    pin: string,
+    alias: string
+  ) => {
+    const existingMenu = row.nextElementSibling as HTMLElement | null;
+    panel.querySelectorAll('.pin-contact-longpress-menu').forEach((m) => m.remove());
+    if (existingMenu && existingMenu.classList.contains('pin-contact-longpress-menu')) {
+      return;
+    }
+
+    const menu = document.createElement('div');
+    menu.className = 'pin-contact-longpress-menu';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'pin-contact-menu-btn pin-contact-menu-btn--edit';
+    editBtn.textContent = 'Editar Alias';
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void triggerEditAliasForContact(pin, alias, panel);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'pin-contact-menu-btn pin-contact-menu-btn--delete';
+    delBtn.textContent = 'Eliminar contacto';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void triggerDeleteContact(pin, alias, panel);
+    });
+
+    menu.append(editBtn, delBtn);
+    row.insertAdjacentElement('afterend', menu);
+  };
+
+  const attachLongPressToName = (
+    panel: HTMLElement,
+    row: HTMLElement,
+    nameEl: HTMLElement,
+    pin: string,
+    alias: string
+  ) => {
+    let timer: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let fired = false;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    nameEl.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      fired = false;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      clearTimer();
+      timer = window.setTimeout(() => {
+        fired = true;
+        toggleContactLongPressMenu(panel, row, pin, alias);
+      }, 500);
+    });
+
+    nameEl.addEventListener('pointermove', (ev) => {
+      if (timer === null) return;
+      if (Math.abs(ev.clientX - startX) > 10 || Math.abs(ev.clientY - startY) > 10) {
+        clearTimer();
+      }
+    });
+
+    nameEl.addEventListener('pointerup', clearTimer);
+    nameEl.addEventListener('pointercancel', clearTimer);
+    nameEl.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      fired = true;
+      toggleContactLongPressMenu(panel, row, pin, alias);
+    });
+    nameEl.addEventListener('click', (ev) => {
+      if (fired) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        fired = false;
+      }
+    });
+  };
+
   const renderPanel = async (panel: HTMLElement) => {
     panel.innerHTML = '<div class="pin-contacts-empty">Cargando contactos guardados...</div>';
     const contacts = await readSavedContacts();
@@ -5113,6 +5229,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       actions.appendChild(openBtn);
       row.append(info, actions);
       panel.appendChild(row);
+      attachLongPressToName(panel, row, nameEl, pin, alias);
     });
   };
 
