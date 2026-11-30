@@ -1379,8 +1379,14 @@ async function processGrantAndCreateGroup(targetPin: string, grantRawB64Url: str
 // SYNC + ENVIAR MENSAJE + WEBSOCKET TIEMPO REAL
 // ============================================================================
 
+let syncQueuedAfterFlight = false;
+
 async function syncNow(): Promise<void> {
-  if (!vault || syncInFlight) return;
+  if (!vault) return;
+  if (syncInFlight) {
+    syncQueuedAfterFlight = true;
+    return;
+  }
   syncInFlight = true;
   try {
     const data = await api.authedJson<SyncResponse>(vault, '/v1/sync');
@@ -1614,6 +1620,10 @@ async function syncNow(): Promise<void> {
     setGlobalStatus(`Error en sincronización: ${msg}`);
   } finally {
     syncInFlight = false;
+    if (syncQueuedAfterFlight && vault) {
+      syncQueuedAfterFlight = false;
+      window.setTimeout(() => { void syncNow(); }, 60);
+    }
   }
 }
 
@@ -3847,21 +3857,27 @@ async function sendSingleOutboxItem(
       }
 
       const resp = (await res.json()) as { groupSeq: number };
-      if (!grp.messages.some((m) => m.groupSeq === resp.groupSeq)) {
-        grp.messages.push({
-          groupSeq: resp.groupSeq,
+      const latestGrp = vault.groups[grp.groupIdB64] ?? grp;
+      const effectiveSeq = typeof resp.groupSeq === 'number' && Number.isFinite(resp.groupSeq)
+        ? resp.groupSeq
+        : Math.max(latestGrp.lastSeq ?? 0, 0) + 1;
+      if (!latestGrp.messages.some((m) => m.groupSeq === effectiveSeq)) {
+        latestGrp.messages.push({
+          groupSeq: effectiveSeq,
           senderPin: vault.pin,
           senderDeviceId: vault.deviceId,
           text: item.displayText,
           sentAtMs: sentAtMsToSend,
           mine: true,
         });
-        grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
+        latestGrp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
       }
-      recordOwnSentGroupSeq(grp, resp.groupSeq);
+      latestGrp.lastSeq = Math.max(latestGrp.lastSeq ?? 0, effectiveSeq);
+      recordOwnSentGroupSeq(latestGrp, effectiveSeq);
       await saveVault(vault);
       await deleteOutboxItem(item.clientMsgId);
       pendingOutbox = pendingOutbox.filter((x) => x.clientMsgId !== item.clientMsgId);
+      renderAll();
       return 'sent';
     } catch {
       item.attempts += 1;
@@ -3902,8 +3918,10 @@ async function flushOutbox(manualTrigger = false): Promise<void> {
       }
       const grp = resolveGroupForOutbox(item);
       if (!grp) {
-        await deleteOutboxItem(item.clientMsgId);
-        pendingOutbox = pendingOutbox.filter((x) => x.clientMsgId !== item.clientMsgId);
+        item.attempts += 1;
+        item.lastError = 'Esperando sala activa para entregar...';
+        await putOutboxItem(item);
+        needsRetry = true;
         continue;
       }
       const outcome = await sendSingleOutboxItem(grp, item);
