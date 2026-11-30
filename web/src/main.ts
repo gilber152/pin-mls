@@ -5028,45 +5028,70 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }));
   };
 
+  const focusChatComposer = () => {
+    window.setTimeout(() => {
+      const composer = document.querySelector<HTMLElement>(
+        '#input-message, #message-input, #chat-input, textarea[placeholder*="mensaje" i], input[placeholder*="mensaje" i]'
+      );
+      composer?.focus();
+    }, 80);
+  };
+
+  const closeMobileSidebarIfNeeded = () => {
+    if (window.innerWidth > 768) return;
+    const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
+    if (sidebar) {
+      sidebar.classList.remove('open', 'is-open', 'active', 'mobile-open');
+    }
+    const backdrop = document.querySelector<HTMLElement>('.sidebar-backdrop, .drawer-backdrop, .mobile-backdrop');
+    backdrop?.click();
+  };
+
   const openDirectChatForContact = (pin: string, alias: string): boolean => {
     const normalizedPin = pin.trim().toUpperCase();
     const normalizedAlias = alias.trim().toLowerCase();
 
-    const selectors = [
+    const exactSelectors = [
       `#list-chats [data-pin="${normalizedPin}"]`,
       `#list-chats [data-peer-pin="${normalizedPin}"]`,
-      `#list-chats [data-chat-id*="${normalizedPin}"]`,
-      `#list-chats [data-group-id*="${normalizedPin}"]`,
-      `#list-chats [data-thread-id*="${normalizedPin}"]`,
+      `#list-chats [data-chat-id="${normalizedPin}"]`,
+      `#list-chats [data-group-id="${normalizedPin}"]`,
+      `#list-chats [data-thread-id="${normalizedPin}"]`,
       `[data-pin="${normalizedPin}"]`,
       `[data-peer-pin="${normalizedPin}"]`,
     ];
 
-    for (const sel of selectors) {
+    for (const sel of exactSelectors) {
       const matches = Array.from(document.querySelectorAll<HTMLElement>(sel)).filter(
-        (el) => !el.closest('#pin-contacts-dropdown-panel')
+        (el) => !el.closest('#pin-contacts-dropdown-panel') && !el.closest('#pin-contacts-anchor')
       );
       if (matches.length > 0) {
-        const clickable =
+        const targetEl =
           (matches[0].closest('button, a, [role="button"], li, .chat-item, .conversation-item') as HTMLElement | null) ||
           matches[0];
-        clickable.click();
+        targetEl.click();
+        closeMobileSidebarIfNeeded();
+        focusChatComposer();
         return true;
       }
     }
 
-    const chatRows = Array.from(
-      document.querySelectorAll<HTMLElement>('#list-chats > *, #list-chats li, #list-chats button, #list-chats a')
-    );
-    for (const row of chatRows) {
-      const txt = (row.textContent || '').toLowerCase();
-      if (
-        txt.includes(normalizedPin.toLowerCase()) ||
-        (normalizedAlias.length >= 2 && txt.includes(normalizedAlias))
-      ) {
+    const chatCandidates = Array.from(
+      document.querySelectorAll<HTMLElement>('#list-chats li, #list-chats button, #list-chats a, #list-chats > div')
+    ).filter((el) => !el.closest('#pin-contacts-dropdown-panel'));
+
+    for (const candidate of chatCandidates) {
+      const txt = (candidate.textContent || '').toLowerCase();
+      const matchesPin = txt.includes(normalizedPin.toLowerCase());
+      const matchesAlias = normalizedAlias.length >= 2 && txt.includes(normalizedAlias);
+      if (matchesPin || matchesAlias) {
         const clickable =
-          (row.closest('button, a, [role="button"], li') as HTMLElement | null) || row;
+          (candidate.matches('button, a, [role="button"]')
+            ? candidate
+            : (candidate.querySelector('button, a, [role="button"]') as HTMLElement | null)) || candidate;
         clickable.click();
+        closeMobileSidebarIfNeeded();
+        focusChatComposer();
         return true;
       }
     }
@@ -5082,6 +5107,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         (inviteInput.parentElement?.querySelector('button') as HTMLButtonElement | null);
       if (submitBtn) {
         submitBtn.click();
+        closeMobileSidebarIfNeeded();
+        focusChatComposer();
         return true;
       }
       inviteInput.focus();
@@ -5154,8 +5181,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       openChatBtn.className = 'pin-contact-action-btn';
       openChatBtn.textContent = 'Abrir chat';
       openChatBtn.addEventListener('click', () => {
-        openDirectChatForContact(pin, alias);
         panel.classList.remove('is-open');
+        openDirectChatForContact(pin, alias);
       });
 
       actions.appendChild(openChatBtn);
