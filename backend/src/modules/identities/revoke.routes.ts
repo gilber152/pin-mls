@@ -5,6 +5,7 @@ import {
   parseAndVerifyRevocationManifest,
   RevocationManifestError,
 } from '../../infra/revocationManifest.js';
+import { removeWebPushSubscription } from "../../infra/push/webPushService.js";
 import { publishDeviceKick } from '../ws/presence.js';
 
 const REVOKED_DEV_REDIS_TTL_SEC = 1800; // > JWT TTL (900s)
@@ -98,6 +99,7 @@ export async function registerRevokeRoutes(fastify: FastifyInstance): Promise<vo
         await cmdRedis.del(`pk:device:${devId}`);
         await cmdRedis.set(`revoked:dev:${devId}`, '1', 'EX', REVOKED_DEV_REDIS_TTL_SEC);
         await publishDeviceKick(cmdRedis, devId, 'DEVICE_REVOKED');
+        await removeWebPushSubscription({ deviceId: devId }).catch(() => undefined);
       }
 
       return reply.code(200).send({

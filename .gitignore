@@ -12,3 +12,6 @@ backend/node_modules/
 web/dist/
 web/node_modules/
 web/src/wasm/
+
+# Archivo generado automáticamente en cada build de Vite
+web/public/version.json
