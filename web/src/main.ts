@@ -4826,6 +4826,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
 /* === MR GIL CONTACTS DRAWER HOOK === */
 (() => {
+  const PIN_RE = /^[A-Z0-9_-]{3,24}$/;
+
   const hideTopContactsButtons = () => {
     const candidates = document.querySelectorAll<HTMLElement>(
       'header button, .topbar button, .top-bar button, #pin-step1-toolbar button, nav button'
@@ -4839,26 +4841,90 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     });
   };
 
-  const readStoredContacts = async (): Promise<Array<{ pin: string; alias: string }>> => {
+  const extractAliasFromValue = (val: unknown): string => {
+    if (typeof val === 'string') return val.trim();
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      for (const field of ['alias', 'name', 'nickname', 'label', 'displayName', 'title']) {
+        if (typeof obj[field] === 'string' && obj[field]!.trim()) {
+          return obj[field]!.trim();
+        }
+      }
+    }
+    return '';
+  };
+
+  const addSavedContact = (
+    map: Map<string, string>,
+    rawPin: unknown,
+    rawAlias: unknown
+  ) => {
+    const pin = String(rawPin ?? '').trim().toUpperCase();
+    if (!pin || !PIN_RE.test(pin)) return;
+    const alias = extractAliasFromValue(rawAlias);
+    const prev = map.get(pin) || '';
+    if (alias) {
+      map.set(pin, alias);
+    } else if (!map.has(pin)) {
+      map.set(pin, prev);
+    }
+  };
+
+  const harvestFromStructure = (map: Map<string, string>, node: unknown, depth = 0) => {
+    if (!node || depth > 5) return;
+
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          const pinCandidate = rec.pin ?? rec.peerPin ?? rec.targetPin ?? rec.contactPin ?? rec.id;
+          const aliasCandidate = rec.alias ?? rec.name ?? rec.nickname ?? rec.label ?? rec.displayName ?? item;
+          if (typeof pinCandidate === 'string' && PIN_RE.test(pinCandidate.trim().toUpperCase())) {
+            addSavedContact(map, pinCandidate, aliasCandidate);
+          }
+        }
+        harvestFromStructure(map, item, depth + 1);
+      }
+      return;
+    }
+
+    if (typeof node === 'object') {
+      const rec = node as Record<string, unknown>;
+      const pinCandidate = rec.pin ?? rec.peerPin ?? rec.targetPin ?? rec.contactPin;
+      if (typeof pinCandidate === 'string' && PIN_RE.test(pinCandidate.trim().toUpperCase())) {
+        addSavedContact(map, pinCandidate, rec);
+      }
+
+      for (const [k, v] of Object.entries(rec)) {
+        const cleanKey = k.trim().toUpperCase();
+        if (PIN_RE.test(cleanKey) && (typeof v === 'string' || (v && typeof v === 'object'))) {
+          addSavedContact(map, cleanKey, v);
+        }
+        if (v && typeof v === 'object') {
+          harvestFromStructure(map, v, depth + 1);
+        }
+      }
+    }
+  };
+
+  const readSavedContactsOnly = async (): Promise<Array<{ pin: string; alias: string }>> => {
     const map = new Map<string, string>();
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i) || '';
-        if (!k.toLowerCase().includes('alias') && !k.toLowerCase().includes('contact')) continue;
-        const raw = localStorage.getItem(k);
+        const key = localStorage.key(i) || '';
+        const lowerKey = key.toLowerCase();
+        const raw = localStorage.getItem(key);
         if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((item: any) => {
-            const p = String(item?.pin || '').trim().toUpperCase();
-            if (p) map.set(p, String(item?.alias || item?.name || '').trim());
-          });
-        } else if (parsed && typeof parsed === 'object') {
-          Object.entries(parsed).forEach(([pin, val]) => {
-            const p = String(pin || '').trim().toUpperCase();
-            if (p && typeof val === 'string') map.set(p, val.trim());
-          });
+        try {
+          const parsed = JSON.parse(raw);
+          if (lowerKey.includes('alias') || lowerKey.includes('contact') || lowerKey.includes('pin')) {
+            harvestFromStructure(map, parsed);
+          }
+        } catch {
+          if (lowerKey.includes('alias') && PIN_RE.test(key.trim().toUpperCase())) {
+            addSavedContact(map, key, raw);
+          }
         }
       }
     } catch {}
@@ -4872,7 +4938,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           req.onerror = () => resolve();
           req.onsuccess = () => {
             const db = req.result;
-            const stores = Array.from(db.objectStoreNames);
+            const stores = Array.from(db.objectStoreNames).filter((s) => {
+              const sl = s.toLowerCase();
+              return (
+                sl.includes('alias') ||
+                sl.includes('contact') ||
+                sl.includes('pref') ||
+                sl.includes('meta') ||
+                sl.includes('profile') ||
+                sl.includes('pin')
+              );
+            });
             if (stores.length === 0) {
               db.close();
               resolve();
@@ -4882,20 +4958,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
               const tx = db.transaction(stores, 'readonly');
               stores.forEach((storeName) => {
                 const st = tx.objectStore(storeName);
+                const getAllKeysReq = st.getAllKeys ? st.getAllKeys() : null;
                 const getAllReq = st.getAll();
                 getAllReq.onsuccess = () => {
                   const rows = getAllReq.result || [];
-                  rows.forEach((row: any) => {
-                    if (Array.isArray(row?.contacts)) {
-                      row.contacts.forEach((c: any) => {
-                        const p = String(c?.pin || '').trim().toUpperCase();
-                        if (p) map.set(p, String(c?.alias || c?.name || '').trim());
-                      });
+                  const keys = getAllKeysReq?.result || [];
+                  rows.forEach((row: unknown, idx: number) => {
+                    const k = keys[idx];
+                    if (typeof k === 'string' && PIN_RE.test(k.trim().toUpperCase())) {
+                      addSavedContact(map, k, row);
                     }
-                    if (row?.pin && (row?.alias || row?.name) && !row?.pkRootHex) {
-                      const p = String(row.pin).trim().toUpperCase();
-                      map.set(p, String(row.alias || row.name).trim());
-                    }
+                    harvestFromStructure(map, row);
                   });
                 };
               });
@@ -4910,56 +4983,50 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    document.querySelectorAll<HTMLElement>('#list-chats [data-pin], [data-peer-pin]').forEach((el) => {
-      const p = (el.dataset.pin || el.dataset.peerPin || '').trim().toUpperCase();
-      if (!p) return;
-      const nameEl = el.querySelector('.pin-alias-name, strong');
-      const label = (nameEl?.textContent || '').trim();
-      if (!map.has(p)) {
-        map.set(p, label && label !== p ? label : '');
-      }
-    });
-
     return Array.from(map.entries())
       .map(([pin, alias]) => ({ pin, alias }))
-      .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin));
+      .filter((entry) => Boolean(entry.alias) || PIN_RE.test(entry.pin))
+      .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }));
   };
 
   const renderContactsPanel = async (panel: HTMLElement) => {
-    panel.innerHTML = '<div class="muted-small">Cargando contactos...</div>';
-    const contacts = await readStoredContacts();
+    panel.innerHTML = '<div class="pin-contacts-empty">Cargando contactos guardados...</div>';
+    const contacts = await readSavedContactsOnly();
     panel.innerHTML = '';
 
-    const topBar = document.createElement('div');
-    topBar.style.display = 'flex';
-    topBar.style.justifyContent = 'space-between';
-    topBar.style.alignItems = 'center';
-    topBar.style.gap = '8px';
+    const header = document.createElement('div');
+    header.className = 'pin-contacts-header';
 
-    const countLabel = document.createElement('span');
-    countLabel.className = 'muted-small';
-    countLabel.textContent = contacts.length > 0
-      ? `${contacts.length} contacto(s) guardado(s)`
-      : 'Aún no tienes contactos guardados';
+    const countEl = document.createElement('span');
+    countEl.className = 'pin-contacts-count';
+    countEl.textContent =
+      contacts.length > 0
+        ? `${contacts.length} contacto(s) guardado(s)`
+        : 'Sin contactos guardados';
 
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
-    addBtn.className = 'btn-secondary';
-    addBtn.style.padding = '4px 10px';
-    addBtn.style.fontSize = '0.82rem';
+    addBtn.className = 'pin-contact-action-btn';
     addBtn.textContent = '+ Alias / PIN';
     addBtn.addEventListener('click', () => {
       const aliasBtn = document.getElementById('pin-btn-edit-alias') as HTMLButtonElement | null;
       if (aliasBtn) {
         aliasBtn.click();
       } else {
-        const inputPin = document.getElementById('input-invite-pin') as HTMLInputElement | null;
-        inputPin?.focus();
+        document.getElementById('input-invite-pin')?.focus();
       }
     });
 
-    topBar.append(countLabel, addBtn);
-    panel.appendChild(topBar);
+    header.append(countEl, addBtn);
+    panel.appendChild(header);
+
+    if (contacts.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'pin-contacts-empty';
+      emptyEl.textContent = 'No hay contactos guardados todavía. Usa "+ Alias / PIN" para agregar uno.';
+      panel.appendChild(emptyEl);
+      return;
+    }
 
     contacts.forEach(({ pin, alias }) => {
       const row = document.createElement('div');
@@ -4974,7 +5041,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
       const pinEl = document.createElement('span');
       pinEl.className = 'pin-contact-pin';
-      pinEl.textContent = pin;
+      pinEl.textContent = alias ? `PIN: ${pin}` : 'Sin alias asignado';
 
       info.append(nameEl, pinEl);
 
@@ -4983,25 +5050,16 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
       const useBtn = document.createElement('button');
       useBtn.type = 'button';
-      useBtn.className = 'btn-primary';
-      useBtn.style.padding = '4px 10px';
-      useBtn.style.fontSize = '0.82rem';
-      useBtn.textContent = 'Chat / Invitar';
+      useBtn.className = 'pin-contact-action-btn';
+      useBtn.textContent = 'Usar PIN';
       useBtn.addEventListener('click', () => {
-        const existingChat = document.querySelector<HTMLElement>(
-          `#list-chats [data-pin="${pin}"], #list-chats [data-peer-pin="${pin}"]`
-        );
-        if (existingChat) {
-          existingChat.click();
-          panel.classList.remove('is-open');
-          return;
-        }
         const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
         if (inviteInput) {
           inviteInput.value = pin;
+          inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
           inviteInput.focus();
-          panel.classList.remove('is-open');
         }
+        panel.classList.remove('is-open');
       });
 
       actions.appendChild(useBtn);
