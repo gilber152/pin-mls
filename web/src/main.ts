@@ -451,7 +451,15 @@ function renderAll(): void {
     const timeStr = new Date(m.sentAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const otherOwnDev = m.mine && m.senderDeviceId !== vault.deviceId ? ' (otro disp.)' : '';
     const silentTag = m.silent ? ' · 🔕 Silencioso' : '';
-    meta.textContent = `${m.mine ? 'Tú' + otherOwnDev : formatPin(m.senderPin)} · ${timeStr} · #${m.groupSeq}${silentTag}`;
+    const editedTag = m.editedAtMs ? ' · (editado)' : '';
+    meta.textContent = `${m.mine ? 'Tú' + otherOwnDev : formatPin(m.senderPin)} · ${timeStr} · #${m.groupSeq}${silentTag}${editedTag}`;
+    if (m.mine) {
+      const st = m.deliveryStatus ?? 'sent';
+      const dot = document.createElement('span');
+      dot.className = `pin-msg-status-dot is-${st}`;
+      dot.title = st === 'read' ? 'Visto' : st === 'delivered' ? 'Recibido' : 'Enviado (sin recibir)';
+      meta.appendChild(dot);
+    }
 
     bubble.append(body, meta);
     messagesList.appendChild(bubble);
@@ -1470,6 +1478,14 @@ async function syncNow(): Promise<void> {
               dirty = true;
               continue;
             }
+            if (tryHandleIncomingMessageReceipt(grp, outcome.senderPin, parsed.text)) {
+              dirty = true;
+              continue;
+            }
+            if (tryHandleIncomingMessageEdit(grp, outcome.senderPin, parsed.text)) {
+              dirty = true;
+              continue;
+            }
             if (tryHandleIncomingMessageDelete(grp, outcome.senderPin, parsed.text)) {
               waAlerts.suppressAlertsTemporarily(2400);
               dirty = true;
@@ -1502,6 +1518,13 @@ async function syncNow(): Promise<void> {
               ...(isIncomingSilent ? { silent: true } : {}),
             });
             grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
+            if (outcome.senderPin !== vault.pin) {
+              const isViewingNow =
+                activeGroupIdB64 === grp.groupIdB64 &&
+                typeof document !== 'undefined' &&
+                document.visibilityState === 'visible';
+              scheduleGroupReceiptAck(grp, isViewingNow ? 'read' : 'delivered', env.groupSeq);
+            }
           }
         }
       } catch (err) {
@@ -4434,3 +4457,191 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 /* === PIN_AUTO_UPDATER_END === */
+/* === PIN_RECEIPTS_AND_EDIT_START === */
+const PIN_EDIT_WINDOW_MS = 120_000;
+const pinReceiptSentTracker = new Map<string, { delivered: number; read: number }>();
+
+function tryHandleIncomingMessageReceipt(grp: VaultGroup, senderPin: string, rawText: string): boolean {
+  if (!vault || senderPin === vault.pin) return false;
+  if (!rawText.startsWith('{') || !rawText.includes('__pin_msg_receipt')) return false;
+  try {
+    const data = JSON.parse(rawText) as {
+      __pin_msg_receipt?: number;
+      status?: 'delivered' | 'read';
+      upToSeq?: number;
+    };
+    if (data.__pin_msg_receipt !== 1) return false;
+    const status = data.status === 'read' ? 'read' : data.status === 'delivered' ? 'delivered' : null;
+    const upToSeq = Number(data.upToSeq || 0);
+    if (!status || upToSeq <= 0) return true;
+
+    const rank = (s?: 'sent' | 'delivered' | 'read') => (s === 'read' ? 2 : s === 'delivered' ? 1 : 0);
+    const nextRank = rank(status);
+    let changed = false;
+    for (const m of grp.messages) {
+      if (m.mine && m.groupSeq <= upToSeq && rank(m.deliveryStatus) < nextRank) {
+        m.deliveryStatus = status;
+        changed = true;
+      }
+    }
+    return changed || true;
+  } catch {
+    return false;
+  }
+}
+
+function tryHandleIncomingMessageEdit(grp: VaultGroup, senderPin: string, rawText: string): boolean {
+  if (!rawText.startsWith('{') || !rawText.includes('__pin_msg_edit')) return false;
+  try {
+    const data = JSON.parse(rawText) as {
+      __pin_msg_edit?: number;
+      targetSeq?: number;
+      targetSentAtMs?: number;
+      newText?: string;
+      editedAtMs?: number;
+    };
+    if (data.__pin_msg_edit !== 1) return false;
+    const targetSeq = Number(data.targetSeq || 0);
+    const newText = typeof data.newText === 'string' ? data.newText.trim() : '';
+    if (!targetSeq || !newText) return true;
+
+    const msg = grp.messages.find(
+      (m) => m.groupSeq === targetSeq && m.senderPin === senderPin,
+    );
+    if (!msg) return true;
+
+    const editTs = Number(data.editedAtMs || Date.now());
+    if (editTs - msg.sentAtMs > PIN_EDIT_WINDOW_MS + 15_000) {
+      return true;
+    }
+
+    msg.text = newText;
+    msg.editedAtMs = editTs;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function sendGroupControlPayload(grp: VaultGroup, controlObj: Record<string, unknown>): Promise<void> {
+  if (!vault || !grp.active) return;
+  const controlText = JSON.stringify(controlObj);
+
+  for (let retry = 0; retry < 2; retry += 1) {
+    const sentAtMs = Date.now();
+    const enc = await worker.mlsEncryptMessage(
+      grp.groupIdB64,
+      JSON.stringify({ text: controlText, sentAtMs }),
+    );
+    vault.mlsStorageJson = enc.storageJson;
+    await saveVault(vault);
+
+    const res = await api.authedFetch(vault, `/v1/groups/${grp.groupIdB64Url}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        msgType: 'application',
+        epoch: enc.epoch,
+        clientMsgId: crypto.randomUUID(),
+        ciphertext: enc.ciphertextB64,
+        suppressPush: true,
+      }),
+    });
+
+    if (res.status === 409 && retry === 0) {
+      await syncNow();
+      continue;
+    }
+    if (!res.ok) return;
+
+    const resp = (await res.json()) as { groupSeq: number };
+    grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
+    await saveVault(vault);
+    return;
+  }
+}
+
+function scheduleGroupReceiptAck(grp: VaultGroup, status: 'delivered' | 'read', upToSeq: number): void {
+  if (!vault || !grp.active || upToSeq <= 0) return;
+  const state = pinReceiptSentTracker.get(grp.groupIdB64) ?? { delivered: 0, read: 0 };
+  if (status === 'delivered' && upToSeq <= state.delivered) return;
+  if (status === 'read' && upToSeq <= state.read) return;
+
+  if (status === 'read') {
+    state.read = upToSeq;
+    state.delivered = Math.max(state.delivered, upToSeq);
+  } else {
+    state.delivered = upToSeq;
+  }
+  pinReceiptSentTracker.set(grp.groupIdB64, state);
+
+  window.setTimeout(() => {
+    void sendGroupControlPayload(grp, {
+      __pin_msg_receipt: 1,
+      status,
+      upToSeq,
+    }).catch(() => undefined);
+  }, 250);
+}
+
+function markActiveGroupReadIfVisible(): void {
+  if (!vault || !activeGroupIdB64) return;
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  const grp = vault.groups[activeGroupIdB64];
+  if (!grp || !grp.active) return;
+
+  let maxPeerSeq = 0;
+  for (const m of grp.messages) {
+    if (!m.mine && m.groupSeq > maxPeerSeq) maxPeerSeq = m.groupSeq;
+  }
+  if (maxPeerSeq > 0) {
+    scheduleGroupReceiptAck(grp, 'read', maxPeerSeq);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') markActiveGroupReadIfVisible();
+});
+window.addEventListener('focus', () => markActiveGroupReadIfVisible());
+window.setInterval(() => markActiveGroupReadIfVisible(), 3500);
+
+window.addEventListener('pin:edit-message', (ev: Event) => {
+  const detail = (ev as CustomEvent<{
+    groupId?: string;
+    groupSeq?: number;
+    sentAtMs?: number;
+    newText?: string;
+  }>).detail;
+  if (!vault || !detail?.groupId || !detail?.groupSeq || !detail?.newText) return;
+
+  const grp = vault.groups[detail.groupId];
+  if (!grp || !grp.active) return;
+
+  const target = grp.messages.find((m) => m.groupSeq === Number(detail.groupSeq) && m.mine);
+  if (!target) return;
+
+  const nowMs = Date.now();
+  if (nowMs - target.sentAtMs > PIN_EDIT_WINDOW_MS) {
+    setGlobalStatus('No se puede editar: pasaron más de 2 minutos desde el envío.');
+    return;
+  }
+
+  const cleanText = detail.newText.trim();
+  if (!cleanText || cleanText === target.text) return;
+
+  target.text = cleanText;
+  target.editedAtMs = nowMs;
+  void saveVault(vault).then(() => renderAll());
+  setGlobalStatus('Editando mensaje…');
+
+  void sendGroupControlPayload(grp, {
+    __pin_msg_edit: 1,
+    targetSeq: target.groupSeq,
+    targetSentAtMs: target.sentAtMs,
+    newText: cleanText,
+    editedAtMs: nowMs,
+  })
+    .then(() => setGlobalStatus('Mensaje editado.'))
+    .catch((err) => setGlobalStatus(`Error editando mensaje: ${(err as Error).message}`));
+});
+/* === PIN_RECEIPTS_AND_EDIT_END === */

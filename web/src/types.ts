@@ -21,6 +21,8 @@ export interface VaultChatMessage {
   sentAtMs: number;
   mine: boolean;
   silent?: boolean;
+  deliveryStatus?: 'sent' | 'delivered' | 'read';
+  editedAtMs?: number;
 }
 
 export interface VaultGroup {

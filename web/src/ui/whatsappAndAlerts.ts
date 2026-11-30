@@ -847,6 +847,44 @@ class SoundAndNotificationController {
           }),
         );
       });
+      
+      const _editSentAt = Number(sentAtMs || 0);
+      const _editAgeMs = _editSentAt > 0 ? Date.now() - _editSentAt : Infinity;
+      const _isOwnMsg = bubble.dataset.mine === '1';
+      if (_isOwnMsg && _editAgeMs <= 120000) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'pin-msg-action-btn is-primary';
+        editBtn.textContent = '✏️ Editar mensaje';
+        editBtn.addEventListener('click', () => {
+          closeMenu();
+          if (Date.now() - _editSentAt > 120000) {
+            window.alert('El tiempo límite de 2 minutos para editar este mensaje ya expiró.');
+            return;
+          }
+          const bodyEl = bubble.firstElementChild as HTMLElement | null;
+          const currentText = (bodyEl?.textContent || '').trim();
+          const edited = window.prompt('Editar mensaje (disponible dentro de 2 min):', currentText);
+          if (edited === null) return;
+          const clean = edited.trim();
+          if (!clean || clean === currentText) return;
+          if (Date.now() - _editSentAt > 120000) {
+            window.alert('El tiempo límite de 2 minutos para editar este mensaje ya expiró.');
+            return;
+          }
+          window.dispatchEvent(
+            new CustomEvent('pin:edit-message', {
+              detail: {
+                groupId: undefined,
+                groupSeq: groupSeq,
+                sentAtMs: _editSentAt,
+                newText: clean,
+              },
+            }),
+          );
+        });
+        card.appendChild(editBtn);
+      }
       card.appendChild(delMeBtn);
 
       const delAllBtn = document.createElement('button');
