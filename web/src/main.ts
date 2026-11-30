@@ -5051,8 +5051,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   };
 
   const hideNonChatElements = () => {
-    hiddenSiblings = [];
-    const chatEl = document.getElementById('chat-active') || document.querySelector<HTMLElement>('.chat-panel, #chat-view');
+    const chatEl = document.getElementById('chat-active');
     if (!chatEl) return;
 
     let current: HTMLElement | null = chatEl;
@@ -5060,7 +5059,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const parent: HTMLElement = current.parentElement;
       Array.from(parent.children).forEach((child) => {
         const el = child as HTMLElement;
-        if (el !== current && !el.contains(chatEl)) {
+        if (el !== current && !el.contains(chatEl) && !el.classList.contains('pin-chat-hidden-prev')) {
           el.classList.add('pin-chat-hidden-prev');
           hiddenSiblings.push(el);
         }
@@ -5071,7 +5070,12 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (document.body) {
       Array.from(document.body.children).forEach((child) => {
         const el = child as HTMLElement;
-        if (el !== current && !el.contains(chatEl) && el.id !== 'pin-contacts-dropdown-panel') {
+        if (
+          el !== current &&
+          !el.contains(chatEl) &&
+          el.id !== 'pin-contacts-dropdown-panel' &&
+          !el.classList.contains('pin-chat-hidden-prev')
+        ) {
           el.classList.add('pin-chat-hidden-prev');
           hiddenSiblings.push(el);
         }
@@ -5083,6 +5087,19 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     hiddenSiblings.forEach((el) => el.classList.remove('pin-chat-hidden-prev'));
     hiddenSiblings = [];
     document.querySelectorAll('.pin-chat-hidden-prev').forEach((el) => el.classList.remove('pin-chat-hidden-prev'));
+  };
+
+  const syncConversationIsolationState = () => {
+    const chatEl = document.getElementById('chat-active');
+    const isChatOpen = Boolean(chatEl && !chatEl.classList.contains('hidden'));
+    if (isChatOpen) {
+      document.getElementById('pin-contacts-dropdown-panel')?.classList.remove('is-open');
+      document.body.classList.add('pin-direct-chat-active');
+      hideNonChatElements();
+    } else if (document.body.classList.contains('pin-direct-chat-active')) {
+      document.body.classList.remove('pin-direct-chat-active');
+      restoreHiddenElements();
+    }
   };
 
   const hidePreviousViewDuringChat = () => {
@@ -5292,10 +5309,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   });
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', hideTopContactsButtons);
+    document.addEventListener('DOMContentLoaded', () => {
+      hideTopContactsButtons();
+      syncConversationIsolationState();
+    });
   } else {
     hideTopContactsButtons();
+    syncConversationIsolationState();
   }
-  const observer = new MutationObserver(() => hideTopContactsButtons());
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const observer = new MutationObserver(() => {
+    hideTopContactsButtons();
+    syncConversationIsolationState();
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 })();
