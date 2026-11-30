@@ -4826,8 +4826,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
 /* === MR GIL CONTACTS DRAWER HOOK === */
 (() => {
-  const PIN_RE = /^[A-Z0-9_-]{3,24}$/;
+  const PIN_RE = /^[A-Z0-9-]{4,20}$/;
   let cameFromContactsDrawer = false;
+  let hiddenSiblings: HTMLElement[] = [];
 
   const hideTopContactsButtons = () => {
     const candidates = document.querySelectorAll<HTMLElement>(
@@ -4840,6 +4841,19 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         btn.style.setProperty('display', 'none', 'important');
       }
     });
+  };
+
+  const isInternalOrSystemEntry = (pin: string, alias: string): boolean => {
+    const p = pin.trim().toUpperCase();
+    const a = alias.trim().toLowerCase();
+    if (!p || !PIN_RE.test(p)) return true;
+    if (p.startsWith('_') || p.endsWith('_') || p.includes('PREFS') || p.includes('META') || p.includes('SYNC')) {
+      return true;
+    }
+    if (a.startsWith('_') || a.endsWith('_') || a === 'sin alias asignado' || a === '_prefs_') {
+      return true;
+    }
+    return false;
   };
 
   const isDeletedRecord = (val: unknown): boolean => {
@@ -4894,6 +4908,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       map.delete(pin);
       return;
     }
+
+    if (isInternalOrSystemEntry(pin, alias)) return;
 
     const prev = map.get(pin) || '';
     if (alias) {
@@ -5023,7 +5039,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     return Array.from(map.entries())
       .map(([pin, alias]) => ({ pin, alias }))
-      .filter((entry) => Boolean(entry.alias) || PIN_RE.test(entry.pin))
+      .filter((entry) => !isInternalOrSystemEntry(entry.pin, entry.alias))
       .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin, 'es', { sensitivity: 'base' }));
   };
 
@@ -5034,17 +5050,47 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }, 100);
   };
 
+  const hideNonChatElements = () => {
+    hiddenSiblings = [];
+    const chatEl = document.getElementById('chat-active') || document.querySelector<HTMLElement>('.chat-panel, #chat-view');
+    if (!chatEl) return;
+
+    let current: HTMLElement | null = chatEl;
+    while (current && current.parentElement && current.parentElement !== document.body) {
+      const parent: HTMLElement = current.parentElement;
+      Array.from(parent.children).forEach((child) => {
+        const el = child as HTMLElement;
+        if (el !== current && !el.contains(chatEl)) {
+          el.classList.add('pin-chat-hidden-prev');
+          hiddenSiblings.push(el);
+        }
+      });
+      current = parent;
+    }
+
+    if (document.body) {
+      Array.from(document.body.children).forEach((child) => {
+        const el = child as HTMLElement;
+        if (el !== current && !el.contains(chatEl) && el.id !== 'pin-contacts-dropdown-panel') {
+          el.classList.add('pin-chat-hidden-prev');
+          hiddenSiblings.push(el);
+        }
+      });
+    }
+  };
+
+  const restoreHiddenElements = () => {
+    hiddenSiblings.forEach((el) => el.classList.remove('pin-chat-hidden-prev'));
+    hiddenSiblings = [];
+    document.querySelectorAll('.pin-chat-hidden-prev').forEach((el) => el.classList.remove('pin-chat-hidden-prev'));
+  };
+
   const hidePreviousViewDuringChat = () => {
     const panel = document.getElementById('pin-contacts-dropdown-panel');
     panel?.classList.remove('is-open');
 
     document.body.classList.add('pin-direct-chat-active');
-    const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
-    if (sidebar) {
-      sidebar.classList.remove('open', 'is-open', 'active', 'mobile-open');
-    }
-    const backdrop = document.querySelector<HTMLElement>('.sidebar-backdrop, .drawer-backdrop, .mobile-backdrop');
-    backdrop?.click();
+    hideNonChatElements();
 
     try {
       window.history.pushState({ pinDirectChat: true }, '', window.location.href);
@@ -5174,6 +5220,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
   const showPreviousViewOnBack = async () => {
     document.body.classList.remove('pin-direct-chat-active');
+    restoreHiddenElements();
+
     const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
     if (sidebar) {
       sidebar.classList.remove('collapsed', 'is-collapsed');
