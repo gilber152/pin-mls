@@ -247,6 +247,21 @@ function showOnboardingView(): void {
   viewOnboarding.classList.remove('hidden');
 }
 
+async function unsubscribeLocalWebPushSilently(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  try {
+    const reg =
+      (await navigator.serviceWorker.getRegistration("/")) ||
+      (await navigator.serviceWorker.ready.catch(() => undefined));
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
+  } catch {
+    // Ignorar errores de navegador al desuscribir push
+  }
+}
+
 async function handleRevokedLocalDevice(reason: string): Promise<void> {
   ws?.close();
   ws = null;
@@ -254,14 +269,35 @@ async function handleRevokedLocalDevice(reason: string): Promise<void> {
     window.clearTimeout(wsReconnectTimer);
     wsReconnectTimer = null;
   }
+  await unsubscribeLocalWebPushSilently();
   api.clearSession();
   await wipeVault();
+  try { localStorage.removeItem("pin_mls_own_sent_seqs_v1"); } catch {}
   vault = null;
   activeGroupIdB64 = null;
   if (devicesDialog.open) devicesDialog.close();
   if (safeDialog.open) safeDialog.close();
   showOnboardingView();
   onboardingStatus.textContent = reason;
+}
+
+async function verifyRevocationBeforeWipe(reason: string): Promise<void> {
+  if (!vault) return;
+  try {
+    await api.authedJson<SyncResponse>(vault, "/v1/sync");
+    setWsStatus(false, "Reconectando...");
+    wsReconnectTimer = window.setTimeout(() => { void connectWebSocket(); }, 3000);
+  } catch (err) {
+    const msg = (err as Error)?.message || "";
+    if (msg.includes("DEVICE_REVOKED")) {
+      await handleRevokedLocalDevice(reason);
+      return;
+    }
+    setWsStatus(false, "Sin conexión · reintentando...");
+    if (vault) {
+      wsReconnectTimer = window.setTimeout(() => { void connectWebSocket(); }, 5000);
+    }
+  }
 }
 
 /* === PIN_INVITE_SOUND_TRACKER === */
@@ -1439,14 +1475,18 @@ async function syncNow(): Promise<void> {
     for (const env of sortedEnvelopes) {
       const grp = vault.groups[env.groupId];
       if (!grp) continue;
-      groupAckMap.set(env.groupId, Math.max(groupAckMap.get(env.groupId) ?? 0, env.groupSeq));
 
       // Crucial en OpenMLS (Forward Secrecy): jamás re-procesar un groupSeq ya aplicado
-      if (env.groupSeq <= grp.lastSeq) continue;
+      if (env.groupSeq <= grp.lastSeq) {
+        groupAckMap.set(env.groupId, Math.max(groupAckMap.get(env.groupId) ?? 0, env.groupSeq));
+        continue;
+      }
       const ownSentSet = pinOwnSentSeqsByGroup.get(grp.groupIdB64);
       if (ownSentSet?.has(env.groupSeq)) {
         ownSentSet.delete(env.groupSeq);
+        persistOwnSentSeqs();
         grp.lastSeq = Math.max(grp.lastSeq, env.groupSeq);
+        groupAckMap.set(env.groupId, Math.max(groupAckMap.get(env.groupId) ?? 0, env.groupSeq));
         dirty = true;
         continue;
       }
@@ -1457,6 +1497,7 @@ async function syncNow(): Promise<void> {
         grp.epoch = outcome.epoch;
         grp.active = outcome.active;
         grp.lastSeq = Math.max(grp.lastSeq, env.groupSeq);
+        groupAckMap.set(env.groupId, Math.max(groupAckMap.get(env.groupId) ?? 0, env.groupSeq));
         dirty = true;
 
         if (outcome.kind === 'commit') {
@@ -1665,7 +1706,7 @@ async function connectWebSocket(): Promise<void> {
     socket.onclose = async (ev) => {
       ws = null;
       if (ev.code === 4001) {
-        await handleRevokedLocalDevice('Este dispositivo fue revocado por tu clave raíz (WS 4001).');
+        await verifyRevocationBeforeWipe('Este dispositivo fue revocado por tu clave raíz (WS 4001).');
         return;
       }
       setWsStatus(false, 'Reconectando...');
@@ -2118,7 +2159,13 @@ async function bootstrap(): Promise<void> {
   void syncNow();
 }
 
-void bootstrap();
+void bootstrap().catch((err) => {
+  console.error("[PIN-MLS] Error crítico en bootstrap:", err);
+  document.documentElement.classList.remove("pin-boot-hide-onboarding");
+  const msg = err instanceof Error ? err.message : String(err);
+  showOnboardingView();
+  onboardingStatus.textContent = `Error al iniciar la bóveda local (tus datos no fueron borrados): ${msg}`;
+});
 
 // PIN-MLS STEP 1 HOOK
 let __pinStep1Ctrl: Step1Controller | null = null;
@@ -4447,6 +4494,11 @@ async function checkForRemoteAppUpdate(): Promise<void> {
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (pinReloadingForUpdate) return;
+    try {
+      const lastMs = Number(sessionStorage.getItem("pin_mls_last_sw_reload_ms") || 0);
+      if (Date.now() - lastMs < 15000) return;
+      sessionStorage.setItem("pin_mls_last_sw_reload_ms", String(Date.now()));
+    } catch {}
     pinReloadingForUpdate = true;
     window.location.reload();
   });
@@ -4466,7 +4518,33 @@ document.addEventListener("visibilitychange", () => {
 const PIN_EDIT_WINDOW_MS = 120_000;
 const pinReceiptSentTracker = new Map<string, { delivered: number; read: number }>();
 const pinReceiptInFlight = new Set<string>();
-const pinOwnSentSeqsByGroup = new Map<string, Set<number>>();
+const PIN_OWN_SENT_SEQS_KEY = "pin_mls_own_sent_seqs_v1";
+function loadPersistedOwnSentSeqs(): Map<string, Set<number>> {
+  const map = new Map<string, Set<number>>();
+  try {
+    const raw = localStorage.getItem(PIN_OWN_SENT_SEQS_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, number[]>;
+    if (parsed && typeof parsed === "object") {
+      for (const [gid, arr] of Object.entries(parsed)) {
+        if (Array.isArray(arr) && arr.length > 0) {
+          map.set(gid, new Set(arr.filter((n) => typeof n === "number" && Number.isInteger(n) && n > 0)));
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+function persistOwnSentSeqs(): void {
+  try {
+    const out: Record<string, number[]> = {};
+    for (const [gid, set] of pinOwnSentSeqsByGroup.entries()) {
+      if (set.size > 0) out[gid] = Array.from(set).slice(-40);
+    }
+    localStorage.setItem(PIN_OWN_SENT_SEQS_KEY, JSON.stringify(out));
+  } catch {}
+}
+const pinOwnSentSeqsByGroup = loadPersistedOwnSentSeqs();
 let pinControlSendChain: Promise<void> = Promise.resolve();
 
 function normPinForControl(pin: string): string {
@@ -4482,6 +4560,7 @@ function recordOwnSentGroupSeq(grp: VaultGroup, seq: number): void {
       set.delete(grp.lastSeq + 1);
       grp.lastSeq += 1;
     }
+    persistOwnSentSeqs();
     return;
   }
   let set = pinOwnSentSeqsByGroup.get(grp.groupIdB64);
@@ -4490,6 +4569,7 @@ function recordOwnSentGroupSeq(grp: VaultGroup, seq: number): void {
     pinOwnSentSeqsByGroup.set(grp.groupIdB64, set);
   }
   set.add(seq);
+  persistOwnSentSeqs();
   window.setTimeout(() => void syncNow(), 180);
 }
 
