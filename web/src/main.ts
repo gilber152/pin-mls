@@ -4496,6 +4496,7 @@ function tryHandleIncomingMessageReceipt(grp: VaultGroup, senderPin: string, raw
       const matchTs = upToSentAtMs > 0 && m.sentAtMs <= upToSentAtMs;
       if ((matchSeq || matchTs) && rank(m.deliveryStatus) < nextRank) {
         m.deliveryStatus = status;
+        console.log('[PIN-CTL] Estado actualizado ->', status, 'seq=', m.groupSeq);
       }
     }
     return true;
@@ -4541,6 +4542,7 @@ function tryHandleIncomingMessageEdit(grp: VaultGroup, senderPin: string, rawTex
 
     msg.text = newText;
     msg.editedAtMs = editTs;
+    console.log('[PIN-CTL] Edición aplicada seq=', msg.groupSeq);
     return true;
   } catch {
     return false;
@@ -4583,6 +4585,7 @@ async function sendGroupControlPayload(grp: VaultGroup, controlObj: Record<strin
       }
 
       const resp = (await res.json()) as { groupSeq: number };
+      console.log('[PIN-CTL] Enviado OK:', Object.keys(controlObj)[0], 'seq=' + resp.groupSeq);
       grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
       await saveVault(vault);
       return;

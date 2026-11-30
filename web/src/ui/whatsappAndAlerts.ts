@@ -848,10 +848,12 @@ class SoundAndNotificationController {
         );
       });
       
-      const _editSentAt = Number(sentAtMs || 0);
+      const _editSentAt = Number(bubble.dataset.sentAtMs || 0);
+      const _editGroupId = String(bubble.dataset.groupId || '');
+      const _editGroupSeq = Number(bubble.dataset.groupSeq || 0);
       const _editAgeMs = _editSentAt > 0 ? Date.now() - _editSentAt : Infinity;
       const _isOwnMsg = bubble.dataset.mine === '1';
-      if (_isOwnMsg && _editAgeMs <= 120000) {
+      if (_isOwnMsg && _editGroupId && _editGroupSeq > 0 && _editAgeMs <= 120000) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'pin-msg-action-btn is-primary';
@@ -875,8 +877,8 @@ class SoundAndNotificationController {
           window.dispatchEvent(
             new CustomEvent('pin:edit-message', {
               detail: {
-                groupId: undefined,
-                groupSeq: groupSeq,
+                groupId: _editGroupId,
+                groupSeq: _editGroupSeq,
                 sentAtMs: _editSentAt,
                 newText: clean,
               },
