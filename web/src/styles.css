@@ -4273,3 +4273,77 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   justify-content: center;
   text-align: center;
 }
+
+/* === MR GIL CONTACTS DRAWER & HIDE TOP BUTTON === */
+#pin-btn-contacts,
+#btn-contacts,
+#btn-header-contacts,
+.topbar button[data-action="contacts"],
+.pin-step1-toolbar button[data-action="contacts"] {
+  display: none !important;
+}
+
+.pin-contacts-list-panel {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  max-height: 260px;
+  overflow-y: auto;
+  z-index: 40;
+}
+
+.pin-contacts-list-panel.is-open {
+  display: flex;
+}
+
+.pin-contact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.pin-contact-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.pin-contact-name {
+  font-weight: 600;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-contact-pin {
+  font-family: monospace;
+  font-size: 0.78rem;
+  opacity: 0.8;
+}
+
+.pin-contact-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .pin-contacts-list-panel.is-open {
+    max-height: 46vh;
+    width: 100%;
+    box-sizing: border-box;
+  }
+}

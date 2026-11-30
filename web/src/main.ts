@@ -4824,15 +4824,221 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 });
 /* === PIN_RECEIPTS_AND_EDIT_END === */
 
-/* === MR GIL CONTACTS UNDER INVITE HOOK === */
-document.addEventListener("click", (ev) => {
-  const target = (ev.target as HTMLElement | null)?.closest("#btn-open-contacts-sidebar");
-  if (!target) return;
-  const aliasBtn = document.getElementById("pin-btn-edit-alias") as HTMLButtonElement | null;
-  if (aliasBtn) {
-    aliasBtn.click();
-    return;
+/* === MR GIL CONTACTS DRAWER HOOK === */
+(() => {
+  const hideTopContactsButtons = () => {
+    const candidates = document.querySelectorAll<HTMLElement>(
+      'header button, .topbar button, .top-bar button, #pin-step1-toolbar button, nav button'
+    );
+    candidates.forEach((btn) => {
+      if (btn.id === 'btn-open-contacts-sidebar') return;
+      const label = (btn.textContent || '').trim().toLowerCase();
+      if (label === 'contactos' || label === '👥 contactos' || btn.id.toLowerCase().includes('contact')) {
+        btn.style.setProperty('display', 'none', 'important');
+      }
+    });
+  };
+
+  const readStoredContacts = async (): Promise<Array<{ pin: string; alias: string }>> => {
+    const map = new Map<string, string>();
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (!k.toLowerCase().includes('alias') && !k.toLowerCase().includes('contact')) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item: any) => {
+            const p = String(item?.pin || '').trim().toUpperCase();
+            if (p) map.set(p, String(item?.alias || item?.name || '').trim());
+          });
+        } else if (parsed && typeof parsed === 'object') {
+          Object.entries(parsed).forEach(([pin, val]) => {
+            const p = String(pin || '').trim().toUpperCase();
+            if (p && typeof val === 'string') map.set(p, val.trim());
+          });
+        }
+      }
+    } catch {}
+
+    try {
+      const dbs = await (indexedDB.databases ? indexedDB.databases() : Promise.resolve([]));
+      for (const dbInfo of dbs) {
+        if (!dbInfo.name) continue;
+        await new Promise<void>((resolve) => {
+          const req = indexedDB.open(dbInfo.name!);
+          req.onerror = () => resolve();
+          req.onsuccess = () => {
+            const db = req.result;
+            const stores = Array.from(db.objectStoreNames);
+            if (stores.length === 0) {
+              db.close();
+              resolve();
+              return;
+            }
+            try {
+              const tx = db.transaction(stores, 'readonly');
+              stores.forEach((storeName) => {
+                const st = tx.objectStore(storeName);
+                const getAllReq = st.getAll();
+                getAllReq.onsuccess = () => {
+                  const rows = getAllReq.result || [];
+                  rows.forEach((row: any) => {
+                    if (Array.isArray(row?.contacts)) {
+                      row.contacts.forEach((c: any) => {
+                        const p = String(c?.pin || '').trim().toUpperCase();
+                        if (p) map.set(p, String(c?.alias || c?.name || '').trim());
+                      });
+                    }
+                    if (row?.pin && (row?.alias || row?.name) && !row?.pkRootHex) {
+                      const p = String(row.pin).trim().toUpperCase();
+                      map.set(p, String(row.alias || row.name).trim());
+                    }
+                  });
+                };
+              });
+              tx.oncomplete = () => { db.close(); resolve(); };
+              tx.onerror = () => { db.close(); resolve(); };
+            } catch {
+              db.close();
+              resolve();
+            }
+          };
+        });
+      }
+    } catch {}
+
+    document.querySelectorAll<HTMLElement>('#list-chats [data-pin], [data-peer-pin]').forEach((el) => {
+      const p = (el.dataset.pin || el.dataset.peerPin || '').trim().toUpperCase();
+      if (!p) return;
+      const nameEl = el.querySelector('.pin-alias-name, strong');
+      const label = (nameEl?.textContent || '').trim();
+      if (!map.has(p)) {
+        map.set(p, label && label !== p ? label : '');
+      }
+    });
+
+    return Array.from(map.entries())
+      .map(([pin, alias]) => ({ pin, alias }))
+      .sort((a, b) => (a.alias || a.pin).localeCompare(b.alias || b.pin));
+  };
+
+  const renderContactsPanel = async (panel: HTMLElement) => {
+    panel.innerHTML = '<div class="muted-small">Cargando contactos...</div>';
+    const contacts = await readStoredContacts();
+    panel.innerHTML = '';
+
+    const topBar = document.createElement('div');
+    topBar.style.display = 'flex';
+    topBar.style.justifyContent = 'space-between';
+    topBar.style.alignItems = 'center';
+    topBar.style.gap = '8px';
+
+    const countLabel = document.createElement('span');
+    countLabel.className = 'muted-small';
+    countLabel.textContent = contacts.length > 0
+      ? `${contacts.length} contacto(s) guardado(s)`
+      : 'Aún no tienes contactos guardados';
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn-secondary';
+    addBtn.style.padding = '4px 10px';
+    addBtn.style.fontSize = '0.82rem';
+    addBtn.textContent = '+ Alias / PIN';
+    addBtn.addEventListener('click', () => {
+      const aliasBtn = document.getElementById('pin-btn-edit-alias') as HTMLButtonElement | null;
+      if (aliasBtn) {
+        aliasBtn.click();
+      } else {
+        const inputPin = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+        inputPin?.focus();
+      }
+    });
+
+    topBar.append(countLabel, addBtn);
+    panel.appendChild(topBar);
+
+    contacts.forEach(({ pin, alias }) => {
+      const row = document.createElement('div');
+      row.className = 'pin-contact-row';
+
+      const info = document.createElement('div');
+      info.className = 'pin-contact-info';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'pin-contact-name';
+      nameEl.textContent = alias || pin;
+
+      const pinEl = document.createElement('span');
+      pinEl.className = 'pin-contact-pin';
+      pinEl.textContent = pin;
+
+      info.append(nameEl, pinEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'pin-contact-actions';
+
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'btn-primary';
+      useBtn.style.padding = '4px 10px';
+      useBtn.style.fontSize = '0.82rem';
+      useBtn.textContent = 'Chat / Invitar';
+      useBtn.addEventListener('click', () => {
+        const existingChat = document.querySelector<HTMLElement>(
+          `#list-chats [data-pin="${pin}"], #list-chats [data-peer-pin="${pin}"]`
+        );
+        if (existingChat) {
+          existingChat.click();
+          panel.classList.remove('is-open');
+          return;
+        }
+        const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+        if (inviteInput) {
+          inviteInput.value = pin;
+          inviteInput.focus();
+          panel.classList.remove('is-open');
+        }
+      });
+
+      actions.appendChild(useBtn);
+      row.append(info, actions);
+      panel.appendChild(row);
+    });
+  };
+
+  document.addEventListener('click', async (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest('#btn-open-contacts-sidebar') as HTMLButtonElement | null;
+    if (!btn) return;
+
+    const anchor = document.getElementById('pin-contacts-anchor');
+    if (!anchor) return;
+
+    let panel = document.getElementById('pin-contacts-dropdown-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'pin-contacts-dropdown-panel';
+      panel.className = 'pin-contacts-list-panel';
+      anchor.appendChild(panel);
+    }
+
+    const willOpen = !panel.classList.contains('is-open');
+    panel.classList.toggle('is-open', willOpen);
+    btn.setAttribute('aria-expanded', String(willOpen));
+
+    if (willOpen) {
+      await renderContactsPanel(panel);
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', hideTopContactsButtons);
+  } else {
+    hideTopContactsButtons();
   }
-  const inputPin = document.getElementById("input-invite-pin") as HTMLInputElement | null;
-  inputPin?.focus();
-});
+  const observer = new MutationObserver(() => hideTopContactsButtons());
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
