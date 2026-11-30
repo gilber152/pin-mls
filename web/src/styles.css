@@ -4262,18 +4262,6 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
 }
 
-/* === MR GIL CONTACTS UNDER INVITE === */
-.pin-contacts-under-invite {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.pin-contacts-btn {
-  width: 100%;
-  justify-content: center;
-  text-align: center;
-}
-
 /* === MR GIL CONTACTS DRAWER & HIDE TOP BUTTON === */
 #pin-btn-contacts,
 #btn-contacts,
@@ -4384,48 +4372,20 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   background: #1d4ed8;
 }
 
-@media (max-width: 768px) {
-  .pin-contacts-list-panel.is-open {
-    max-height: 45vh;
-    width: 100%;
-    box-sizing: border-box;
-  }
-}
-
-/* === MR GIL DIRECT CHAT FULLSCREEN MOBILE === */
 body.pin-direct-chat-active #pin-contacts-dropdown-panel,
-body.pin-direct-chat-active #pin-contacts-anchor,
-body.pin-direct-chat-active #pin-step1-toolbar,
-body.pin-direct-chat-active #chat-empty,
-body.pin-direct-chat-active aside.sidebar,
-body.pin-direct-chat-active .sidebar,
 body.pin-direct-chat-active .pin-chat-hidden-prev {
   display: none !important;
 }
 
-body.pin-direct-chat-active #chat-active:not(.hidden),
-body.pin-direct-chat-active .chat-panel,
-body.pin-direct-chat-active .conversation-view,
-body.pin-direct-chat-active #chat-view,
-body.pin-direct-chat-active #main-chat {
-  display: flex !important;
-  flex-direction: column !important;
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100dvh !important;
-  max-width: 100vw !important;
-  max-height: 100dvh !important;
-  overflow-y: auto !important;
-  z-index: 9999 !important;
-}
-
 @media (max-width: 768px) {
-  body:not(.pin-direct-chat-active) aside.sidebar,
-  body:not(.pin-direct-chat-active) .sidebar {
+  body.pin-direct-chat-active aside.sidebar,
+  body.pin-direct-chat-active .sidebar {
+    display: none !important;
+  }
+  body.pin-direct-chat-active #chat-active:not(.hidden) {
     display: flex !important;
     flex-direction: column !important;
     width: 100% !important;
-    max-width: 100% !important;
+    flex: 1 1 auto !important;
   }
 }
