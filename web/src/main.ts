@@ -4953,9 +4953,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i) || '';
         const lowerKey = key.toLowerCase();
-        const isContactOrAliasKey =
-          lowerKey.includes('alias') || lowerKey.includes('contact');
-        if (!isContactOrAliasKey) continue;
+        if (!lowerKey.includes('alias') && !lowerKey.includes('contact')) continue;
 
         const raw = localStorage.getItem(key);
         if (!raw) continue;
@@ -5034,13 +5032,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         '#input-message, #message-input, #chat-input, textarea[placeholder*="mensaje" i], input[placeholder*="mensaje" i]'
       );
       composer?.focus();
-    }, 90);
+    }, 100);
   };
 
-  const closeMobileSidebarIfNeeded = () => {
-    if (window.innerWidth > 768) return;
+  const switchToChatViewInMobile = () => {
+    document.body.classList.add('pin-direct-chat-active');
     const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
-    if (sidebar) {
+    if (sidebar && window.innerWidth <= 768) {
       sidebar.classList.remove('open', 'is-open', 'active', 'mobile-open');
     }
     const backdrop = document.querySelector<HTMLElement>('.sidebar-backdrop, .drawer-backdrop, .mobile-backdrop');
@@ -5083,7 +5081,6 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const pinLower = normalizedPin.toLowerCase();
     const aliasLower = alias.trim().toLowerCase();
 
-    // 1. Buscar conversacion existente en listas de chats o nodos con PIN/chat
     const chatRoots = Array.from(
       document.querySelectorAll<HTMLElement>('#list-chats, [id*="chats" i], [class*="chat-list" i], [class*="conversations" i]')
     ).filter((el) => !el.closest('#pin-contacts-dropdown-panel') && !isFolderOrInviteElement(el));
@@ -5096,7 +5093,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       for (const item of items) {
         if (elementMatchesPinOrAlias(item, normalizedPin, pinLower, aliasLower)) {
           triggerRealClick(item);
-          closeMobileSidebarIfNeeded();
+          switchToChatViewInMobile();
           focusChatComposer();
           return true;
         }
@@ -5115,50 +5112,18 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     for (const node of globalPinNodes) {
       if (elementMatchesPinOrAlias(node, normalizedPin, pinLower, aliasLower)) {
         triggerRealClick(node);
-        closeMobileSidebarIfNeeded();
+        switchToChatViewInMobile();
         focusChatComposer();
         return true;
       }
     }
 
-    // 2. Si aun no esta en la lista renderizada, buscar un input/boton exclusivo de abrir chat directo (sin carpetas)
-    const directChatInput = Array.from(
-      document.querySelectorAll<HTMLInputElement>('input[type="text"], input:not([type])')
-    ).find((inp) => {
-      if (inp.closest('#pin-contacts-dropdown-panel') || isFolderOrInviteElement(inp)) return false;
-      const meta = `${inp.id} ${inp.name} ${inp.placeholder} ${inp.getAttribute('aria-label') || ''}`.toLowerCase();
-      return meta.includes('chat') || meta.includes('dm') || meta.includes('directo');
-    });
-
-    if (directChatInput) {
-      directChatInput.value = normalizedPin;
-      directChatInput.dispatchEvent(new Event('input', { bubbles: true }));
-      directChatInput.dispatchEvent(new Event('change', { bubbles: true }));
-
-      const container = directChatInput.closest('form, .row, .input-group, div') as HTMLElement | null;
-      const openBtn = Array.from(
-        (container || document).querySelectorAll<HTMLElement>('button, [role="button"]')
-      ).find((b) => {
-        if (isFolderOrInviteElement(b)) return false;
-        const bMeta = `${b.id} ${b.textContent || ''} ${b.getAttribute('aria-label') || ''}`.toLowerCase();
-        return bMeta.includes('abrir') || bMeta.includes('chat') || bMeta.includes('ir') || b.getAttribute('type') === 'submit';
-      });
-
-      if (openBtn) {
-        triggerRealClick(openBtn);
-        closeMobileSidebarIfNeeded();
-        focusChatComposer();
-        return true;
-      }
-    }
-
-    // 3. Emitir evento global para que cualquier manejador de chat directo abra el hilo con ese PIN
     window.dispatchEvent(
       new CustomEvent('pin-mls:open-direct-chat', {
         detail: { pin: normalizedPin, alias },
       })
     );
-    closeMobileSidebarIfNeeded();
+    switchToChatViewInMobile();
     focusChatComposer();
     return true;
   };

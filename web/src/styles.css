@@ -4391,3 +4391,22 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
     box-sizing: border-box;
   }
 }
+
+/* === MR GIL DIRECT CHAT FULLSCREEN MOBILE === */
+@media (max-width: 768px) {
+  body.pin-direct-chat-active aside.sidebar,
+  body.pin-direct-chat-active .sidebar {
+    display: none !important;
+  }
+  body.pin-direct-chat-active main,
+  body.pin-direct-chat-active .chat-panel,
+  body.pin-direct-chat-active .conversation-view,
+  body.pin-direct-chat-active #chat-view,
+  body.pin-direct-chat-active #main-chat {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 1 auto !important;
+  }
+}
