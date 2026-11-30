@@ -17,7 +17,7 @@
     <div id="app">
       <!-- VISTA 1: ONBOARDING -->
       <section id="view-onboarding" class="onboarding-card">
-        <div class="brand-badge">PIN-MLS · E2EE</div>
+        <div class="brand-badge">MR GIL · E2EE</div>
         <h1 class="pin-hero-white-text">Chat cifrado por PIN</h1>
         <p class="muted">
           Sin teléfono, sin correo y sin historial en el servidor. Tus claves se generan dentro de un
@@ -43,7 +43,7 @@
       <section id="view-chat" class="chat-shell hidden">
         <header class="topbar">
           <div class="topbar-left">
-            <span class="brand-mini">PIN-MLS</span>
+            <span class="brand-mini">MR GIL</span>
             <button id="btn-copy-pin" class="pin-pill" title="Clic para copiar tu PIN">
               PIN: <strong id="my-pin-label">----</strong>
             </button>
@@ -101,13 +101,19 @@
               />
             </div>
 
+              <div id="pin-contacts-anchor" class="panel pin-contacts-under-invite">
+                <button id="btn-open-contacts-sidebar" type="button" class="btn-secondary pin-contacts-btn">
+                  👥 Contactos
+                </button>
+              </div>
+
             <div class="panel">
               <h3>Solicitudes entrantes <span id="badge-invites" class="count-pill">0</span></h3>
               <ul id="list-invites" class="item-list"></ul>
             </div>
 
             <div class="panel panel-grow">
-              <h3>Conversaciones E2EE <span id="badge-chats" class="count-pill">0</span></h3>
+              <h3>Conversaciones recientes <span id="badge-chats" class="count-pill">0</span></h3>
               <div id="pin-folder-tabs" class="pin-folder-tabs" aria-label="Carpetas de chats"></div>
               <ul id="list-chats" class="item-list"></ul>
             </div>

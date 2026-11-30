@@ -4823,3 +4823,16 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     });
 });
 /* === PIN_RECEIPTS_AND_EDIT_END === */
+
+/* === MR GIL CONTACTS UNDER INVITE HOOK === */
+document.addEventListener("click", (ev) => {
+  const target = (ev.target as HTMLElement | null)?.closest("#btn-open-contacts-sidebar");
+  if (!target) return;
+  const aliasBtn = document.getElementById("pin-btn-edit-alias") as HTMLButtonElement | null;
+  if (aliasBtn) {
+    aliasBtn.click();
+    return;
+  }
+  const inputPin = document.getElementById("input-invite-pin") as HTMLInputElement | null;
+  inputPin?.focus();
+});

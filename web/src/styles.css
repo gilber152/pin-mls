@@ -4261,3 +4261,15 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
   background-color: #22c55e;
   box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
 }
+
+/* === MR GIL CONTACTS UNDER INVITE === */
+.pin-contacts-under-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pin-contacts-btn {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
