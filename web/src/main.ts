@@ -5060,31 +5060,41 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     );
   };
 
+  const triggerRealClick = (target: HTMLElement) => {
+    const clickable =
+      (target.closest('button, a, [role="button"], li, .chat-item, .conversation-item') as HTMLElement | null) ||
+      target;
+    clickable.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+    clickable.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    clickable.click();
+  };
+
+  const elementMatchesPinOrAlias = (el: HTMLElement, pinUpper: string, pinLower: string, aliasLower: string): boolean => {
+    const attrs = Array.from(el.attributes).map((a) => a.value.toLowerCase());
+    if (attrs.some((v) => v.includes(pinLower))) return true;
+    const txt = (el.textContent || '').toLowerCase();
+    if (txt.includes(pinLower)) return true;
+    if (aliasLower.length >= 2 && txt.includes(aliasLower) && pinUpper.length > 0) return true;
+    return false;
+  };
+
   const openDirectChatForContact = (pin: string, alias: string): boolean => {
     const normalizedPin = pin.trim().toUpperCase();
-    const normalizedAlias = alias.trim().toLowerCase();
+    const pinLower = normalizedPin.toLowerCase();
+    const aliasLower = alias.trim().toLowerCase();
 
-    const exactSelectors = [
-      `#list-chats [data-pin="${normalizedPin}"]`,
-      `#list-chats [data-peer-pin="${normalizedPin}"]`,
-      `#list-chats [data-chat-id="${normalizedPin}"]`,
-      `#list-chats [data-group-id="${normalizedPin}"]`,
-      `#list-chats [data-thread-id="${normalizedPin}"]`,
-    ];
+    const chatRoots = Array.from(
+      document.querySelectorAll<HTMLElement>('#list-chats, [id*="chats" i], [class*="chat-list" i], [class*="conversations" i]')
+    ).filter((el) => !el.closest('#pin-contacts-dropdown-panel') && !isFolderOrInviteElement(el));
 
-    for (const sel of exactSelectors) {
-      const matches = Array.from(document.querySelectorAll<HTMLElement>(sel)).filter(
-        (el) =>
-          !el.closest('#pin-contacts-dropdown-panel') &&
-          !el.closest('#pin-contacts-anchor') &&
-          !isFolderOrInviteElement(el)
-      );
-      if (matches.length > 0) {
-        const targetEl =
-          (matches[0].closest('button, a, [role="button"], li, .chat-item, .conversation-item') as HTMLElement | null) ||
-          matches[0];
-        if (!isFolderOrInviteElement(targetEl)) {
-          targetEl.click();
+    for (const rootEl of chatRoots) {
+      const items = Array.from(
+        rootEl.querySelectorAll<HTMLElement>('li, button, a, [role="button"], [data-pin], [data-peer-pin], [data-chat-id], > div')
+      ).filter((el) => !el.closest('#pin-contacts-dropdown-panel') && !isFolderOrInviteElement(el));
+
+      for (const item of items) {
+        if (elementMatchesPinOrAlias(item, normalizedPin, pinLower, aliasLower)) {
+          triggerRealClick(item);
           closeMobileSidebarIfNeeded();
           focusChatComposer();
           return true;
@@ -5092,31 +5102,29 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     }
 
-    const chatCandidates = Array.from(
-      document.querySelectorAll<HTMLElement>('#list-chats li, #list-chats button, #list-chats a, #list-chats > div')
+    const globalPinNodes = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-pin], [data-peer-pin], [data-chat-id], [data-group-id], [data-thread-id]')
     ).filter(
       (el) =>
         !el.closest('#pin-contacts-dropdown-panel') &&
+        !el.closest('#pin-contacts-anchor') &&
         !isFolderOrInviteElement(el)
     );
 
-    for (const candidate of chatCandidates) {
-      const txt = (candidate.textContent || '').toLowerCase();
-      const matchesPin = txt.includes(normalizedPin.toLowerCase());
-      const matchesAlias = normalizedAlias.length >= 2 && txt.includes(normalizedAlias);
-      if (matchesPin || matchesAlias) {
-        const clickable =
-          (candidate.matches('button, a, [role="button"]')
-            ? candidate
-            : (candidate.querySelector('button, a, [role="button"]') as HTMLElement | null)) || candidate;
-        if (!isFolderOrInviteElement(clickable)) {
-          clickable.click();
-          closeMobileSidebarIfNeeded();
-          focusChatComposer();
-          return true;
-        }
+    for (const node of globalPinNodes) {
+      if (elementMatchesPinOrAlias(node, normalizedPin, pinLower, aliasLower)) {
+        triggerRealClick(node);
+        closeMobileSidebarIfNeeded();
+        focusChatComposer();
+        return true;
       }
     }
+
+    window.dispatchEvent(
+      new CustomEvent('pin-mls:open-direct-chat', {
+        detail: { pin: normalizedPin, alias },
+      })
+    );
 
     return false;
   };
