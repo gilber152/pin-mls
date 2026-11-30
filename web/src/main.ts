@@ -5034,14 +5034,18 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }, 100);
   };
 
-  const switchToChatViewInMobile = () => {
+  const hidePreviousViewDuringChat = () => {
+    const panel = document.getElementById('pin-contacts-dropdown-panel');
+    panel?.classList.remove('is-open');
+
     document.body.classList.add('pin-direct-chat-active');
     const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
-    if (sidebar && window.innerWidth <= 768) {
+    if (sidebar) {
       sidebar.classList.remove('open', 'is-open', 'active', 'mobile-open');
     }
     const backdrop = document.querySelector<HTMLElement>('.sidebar-backdrop, .drawer-backdrop, .mobile-backdrop');
     backdrop?.click();
+
     try {
       window.history.pushState({ pinDirectChat: true }, '', window.location.href);
     } catch {}
@@ -5074,7 +5078,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (matchedCard) {
       cameFromContactsDrawer = true;
       matchedCard.click();
-      switchToChatViewInMobile();
+      hidePreviousViewDuringChat();
       focusChatComposer();
       return true;
     }
@@ -5152,9 +5156,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       openChatBtn.textContent = 'Abrir chat';
       openChatBtn.addEventListener('click', () => {
         const opened = openDirectChatForContact(pin, alias);
-        if (opened) {
-          panel.classList.remove('is-open');
-        } else {
+        if (!opened) {
           const existingHint = panel.querySelector('.pin-contacts-empty');
           if (existingHint) existingHint.remove();
           const hint = document.createElement('div');
@@ -5170,7 +5172,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     });
   };
 
-  const restorePreviousViewFromChat = async () => {
+  const showPreviousViewOnBack = async () => {
     document.body.classList.remove('pin-direct-chat-active');
     const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
     if (sidebar) {
@@ -5230,14 +5232,14 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (backBtn && (backBtn.closest('#chat-active') || document.body.classList.contains('pin-direct-chat-active'))) {
       const txt = (backBtn.textContent || '').trim();
       if (txt.includes('←') || /volver|atrás|atras|back/i.test(txt) || backBtn.closest('#chat-active')) {
-        await restorePreviousViewFromChat();
+        await showPreviousViewOnBack();
       }
     }
   });
 
   window.addEventListener('popstate', () => {
     if (document.body.classList.contains('pin-direct-chat-active')) {
-      void restorePreviousViewFromChat();
+      void showPreviousViewOnBack();
     }
   });
 
