@@ -173,6 +173,15 @@ function getLastMessageTime(grp: AnyRecord): number {
   return maxTime;
 }
 
+function buildLegacyTextDedupKey(msg: AnyRecord): string {
+  const mine = msg['mine'] === true ? '1' : '0';
+  const sender = typeof msg['senderPin'] === 'string' ? normalizeCompact(msg['senderPin']) : '';
+  const ts = getMessageTime(msg);
+  const rawText = typeof msg['text'] === 'string' ? msg['text'] : '';
+  const cleanText = extractCleanMessageText(rawText).trim();
+  return `sig:${mine}|${sender}|${ts}|${cleanText}`;
+}
+
 function buildMessageDedupKey(msg: AnyRecord): string {
   const id = msg['id'] ?? msg['msgId'] ?? msg['clientMsgId'];
   if (typeof id === 'string' && id.trim()) {
@@ -181,9 +190,11 @@ function buildMessageDedupKey(msg: AnyRecord): string {
   const mine = msg['mine'] === true ? '1' : '0';
   const sender = typeof msg['senderPin'] === 'string' ? normalizeCompact(msg['senderPin']) : '';
   const ts = getMessageTime(msg);
-  const rawText = typeof msg['text'] === 'string' ? msg['text'] : '';
-  const cleanText = extractCleanMessageText(rawText).trim();
-  return `sig:${mine}|${sender}|${ts}|${cleanText}`;
+  const seq = getMessageSeq(msg);
+  if (ts > 0 && sender) {
+    return seq > 0 ? `msg:${mine}|${sender}|${ts}|${seq}` : `msg:${mine}|${sender}|${ts}`;
+  }
+  return buildLegacyTextDedupKey(msg);
 }
 
 function buildSeqToken(senderPin: string, seq: number): string {
@@ -246,6 +257,10 @@ function filterMessagesAgainstDeleted(
   const filtered = messages.filter((msg) => {
     const rawText = typeof msg['text'] === 'string' ? msg['text'] : '';
     if (parseControlDelete(rawText) !== null) return false;
+    const trimmedRaw = rawText.trim();
+    if (trimmedRaw.startsWith('{') && (trimmedRaw.includes('__pin_msg_receipt') || trimmedRaw.includes('__pin_msg_edit'))) {
+      return false;
+    }
 
     const dedupKey = buildMessageDedupKey(msg);
     if (keySet.has(dedupKey)) return false;
@@ -274,14 +289,48 @@ function filterMessagesAgainstDeleted(
   return { filtered, deletedDirty };
 }
 
+function deliveryStatusRank(val: unknown): number {
+  if (val === 'read') return 2;
+  if (val === 'delivered') return 1;
+  if (val === 'sent') return 0;
+  return -1;
+}
+
+function mergeTwoMessageRecords(existing: AnyRecord, incoming: AnyRecord): AnyRecord {
+  const merged: AnyRecord = { ...existing, ...incoming };
+
+  const exEdit = typeof existing['editedAtMs'] === 'number' ? existing['editedAtMs'] : 0;
+  const inEdit = typeof incoming['editedAtMs'] === 'number' ? incoming['editedAtMs'] : 0;
+  if (exEdit > inEdit) {
+    merged['text'] = existing['text'];
+    merged['editedAtMs'] = exEdit;
+  } else if (inEdit > 0) {
+    merged['text'] = incoming['text'];
+    merged['editedAtMs'] = inEdit;
+  }
+
+  const exRank = deliveryStatusRank(existing['deliveryStatus']);
+  const inRank = deliveryStatusRank(incoming['deliveryStatus']);
+  if (exRank >= inRank && exRank >= 0) {
+    merged['deliveryStatus'] = existing['deliveryStatus'];
+  } else if (inRank >= 0) {
+    merged['deliveryStatus'] = incoming['deliveryStatus'];
+  }
+
+  return merged;
+}
+
 function mergeMessageArrays(lists: AnyRecord[][]): AnyRecord[] {
   const byKey = new Map<string, AnyRecord>();
   for (const list of lists) {
     for (const msg of list) {
       if (!msg || typeof msg !== 'object') continue;
       const key = buildMessageDedupKey(msg);
-      if (!byKey.has(key)) {
+      const prev = byKey.get(key);
+      if (!prev) {
         byKey.set(key, msg);
+      } else {
+        byKey.set(key, mergeTwoMessageRecords(prev, msg));
       }
     }
   }

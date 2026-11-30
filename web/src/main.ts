@@ -464,6 +464,7 @@ function renderAll(): void {
     bubble.append(body, meta);
     messagesList.appendChild(bubble);
   }
+  window.setTimeout(() => markActiveGroupReadIfVisible(), 80);
 
   for (const item of getPendingItemsForGroup(activeGrp)) {
     const bubble = document.createElement('div');
@@ -1442,6 +1443,13 @@ async function syncNow(): Promise<void> {
 
       // Crucial en OpenMLS (Forward Secrecy): jamás re-procesar un groupSeq ya aplicado
       if (env.groupSeq <= grp.lastSeq) continue;
+      const ownSentSet = pinOwnSentSeqsByGroup.get(grp.groupIdB64);
+      if (ownSentSet?.has(env.groupSeq)) {
+        ownSentSet.delete(env.groupSeq);
+        grp.lastSeq = Math.max(grp.lastSeq, env.groupSeq);
+        dirty = true;
+        continue;
+      }
 
       try {
         const outcome = await worker.mlsProcessEnvelope(grp.groupIdB64, env.ciphertext);
@@ -1519,10 +1527,7 @@ async function syncNow(): Promise<void> {
             });
             grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
             if (outcome.senderPin !== vault.pin) {
-              const isViewingNow =
-                activeGroupIdB64 === grp.groupIdB64 &&
-                typeof document !== 'undefined' &&
-                document.visibilityState === 'visible';
+              const isViewingNow = isGroupCurrentlyVisibleOnScreen(grp.groupIdB64);
               scheduleGroupReceiptAck(grp, isViewingNow ? 'read' : 'delivered', env.groupSeq);
             }
           }
@@ -3806,7 +3811,7 @@ async function sendSingleOutboxItem(
         });
         grp.messages.sort((a, b) => a.groupSeq - b.groupSeq);
       }
-      grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
+      recordOwnSentGroupSeq(grp, resp.groupSeq);
       await saveVault(vault);
       await deleteOutboxItem(item.clientMsgId);
       pendingOutbox = pendingOutbox.filter((x) => x.clientMsgId !== item.clientMsgId);
@@ -4461,10 +4466,41 @@ document.addEventListener("visibilitychange", () => {
 const PIN_EDIT_WINDOW_MS = 120_000;
 const pinReceiptSentTracker = new Map<string, { delivered: number; read: number }>();
 const pinReceiptInFlight = new Set<string>();
+const pinOwnSentSeqsByGroup = new Map<string, Set<number>>();
 let pinControlSendChain: Promise<void> = Promise.resolve();
 
 function normPinForControl(pin: string): string {
   return String(pin || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+}
+
+function recordOwnSentGroupSeq(grp: VaultGroup, seq: number): void {
+  if (seq <= grp.lastSeq) return;
+  if (seq === grp.lastSeq + 1) {
+    grp.lastSeq = seq;
+    const set = pinOwnSentSeqsByGroup.get(grp.groupIdB64);
+    while (set && set.has(grp.lastSeq + 1)) {
+      set.delete(grp.lastSeq + 1);
+      grp.lastSeq += 1;
+    }
+    return;
+  }
+  let set = pinOwnSentSeqsByGroup.get(grp.groupIdB64);
+  if (!set) {
+    set = new Set<number>();
+    pinOwnSentSeqsByGroup.set(grp.groupIdB64, set);
+  }
+  set.add(seq);
+  window.setTimeout(() => void syncNow(), 180);
+}
+
+function isGroupCurrentlyVisibleOnScreen(groupIdB64: string): boolean {
+  if (!vault || activeGroupIdB64 !== groupIdB64) return false;
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return false;
+  if (!chatActive || chatActive.classList.contains('hidden')) return false;
+  const rect = chatActive.getBoundingClientRect();
+  if (rect.width < 120 || rect.height < 120) return false;
+  if (rect.right <= 0 || rect.left >= window.innerWidth) return false;
+  return true;
 }
 
 function tryHandleIncomingMessageReceipt(grp: VaultGroup, senderPin: string, rawText: string): boolean {
@@ -4586,7 +4622,7 @@ async function sendGroupControlPayload(grp: VaultGroup, controlObj: Record<strin
 
       const resp = (await res.json()) as { groupSeq: number };
       console.log('[PIN-CTL] Enviado OK:', Object.keys(controlObj)[0], 'seq=' + resp.groupSeq);
-      grp.lastSeq = Math.max(grp.lastSeq, resp.groupSeq);
+      recordOwnSentGroupSeq(grp, resp.groupSeq);
       await saveVault(vault);
       return;
     }
@@ -4637,12 +4673,12 @@ function scheduleGroupReceiptAck(grp: VaultGroup, status: 'delivered' | 'read', 
       .finally(() => {
         pinReceiptInFlight.delete(flightKey);
       });
-  }, 450);
+  }, 300);
 }
 
 function markActiveGroupReadIfVisible(): void {
   if (!vault || !activeGroupIdB64) return;
-  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  if (!isGroupCurrentlyVisibleOnScreen(activeGroupIdB64)) return;
   const grp = vault.groups[activeGroupIdB64];
   if (!grp || !grp.active) return;
 

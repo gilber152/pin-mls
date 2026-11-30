@@ -295,25 +295,6 @@ export async function initStep2Enhancements(options?: {
         actions.appendChild(rBtn);
       }
 
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'pin-mini-btn';
-      editBtn.title = 'Editar mensaje';
-      editBtn.textContent = '✏️';
-      editBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const current = (bubble.textContent ?? '').replace(/[↩👍❤️😂🔥👀✏️🗑️]/g, '').trim();
-        const next = window.prompt('Editar texto del mensaje:', current);
-        if (!next || !next.trim()) return;
-        editedTextByMsg.set(msgId, next.trim());
-        applyEditOrDeleteDom(msgId);
-        if (options?.onSendControlEnvelope) {
-          const env: PinEnvelopeV2 = { __pin_v: 2, kind: 'edit', targetId: msgId, newText: next.trim() };
-          void options.onSendControlEnvelope(JSON.stringify(env));
-        }
-      });
-      actions.appendChild(editBtn);
-
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'pin-mini-btn';
