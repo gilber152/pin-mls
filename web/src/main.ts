@@ -5034,7 +5034,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         '#input-message, #message-input, #chat-input, textarea[placeholder*="mensaje" i], input[placeholder*="mensaje" i]'
       );
       composer?.focus();
-    }, 80);
+    }, 90);
   };
 
   const closeMobileSidebarIfNeeded = () => {
@@ -5083,6 +5083,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const pinLower = normalizedPin.toLowerCase();
     const aliasLower = alias.trim().toLowerCase();
 
+    // 1. Buscar conversacion existente en listas de chats o nodos con PIN/chat
     const chatRoots = Array.from(
       document.querySelectorAll<HTMLElement>('#list-chats, [id*="chats" i], [class*="chat-list" i], [class*="conversations" i]')
     ).filter((el) => !el.closest('#pin-contacts-dropdown-panel') && !isFolderOrInviteElement(el));
@@ -5120,13 +5121,46 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     }
 
+    // 2. Si aun no esta en la lista renderizada, buscar un input/boton exclusivo de abrir chat directo (sin carpetas)
+    const directChatInput = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="text"], input:not([type])')
+    ).find((inp) => {
+      if (inp.closest('#pin-contacts-dropdown-panel') || isFolderOrInviteElement(inp)) return false;
+      const meta = `${inp.id} ${inp.name} ${inp.placeholder} ${inp.getAttribute('aria-label') || ''}`.toLowerCase();
+      return meta.includes('chat') || meta.includes('dm') || meta.includes('directo');
+    });
+
+    if (directChatInput) {
+      directChatInput.value = normalizedPin;
+      directChatInput.dispatchEvent(new Event('input', { bubbles: true }));
+      directChatInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const container = directChatInput.closest('form, .row, .input-group, div') as HTMLElement | null;
+      const openBtn = Array.from(
+        (container || document).querySelectorAll<HTMLElement>('button, [role="button"]')
+      ).find((b) => {
+        if (isFolderOrInviteElement(b)) return false;
+        const bMeta = `${b.id} ${b.textContent || ''} ${b.getAttribute('aria-label') || ''}`.toLowerCase();
+        return bMeta.includes('abrir') || bMeta.includes('chat') || bMeta.includes('ir') || b.getAttribute('type') === 'submit';
+      });
+
+      if (openBtn) {
+        triggerRealClick(openBtn);
+        closeMobileSidebarIfNeeded();
+        focusChatComposer();
+        return true;
+      }
+    }
+
+    // 3. Emitir evento global para que cualquier manejador de chat directo abra el hilo con ese PIN
     window.dispatchEvent(
       new CustomEvent('pin-mls:open-direct-chat', {
         detail: { pin: normalizedPin, alias },
       })
     );
-
-    return false;
+    closeMobileSidebarIfNeeded();
+    focusChatComposer();
+    return true;
   };
 
   const renderContactsPanel = async (panel: HTMLElement) => {
@@ -5193,17 +5227,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       openChatBtn.className = 'pin-contact-action-btn';
       openChatBtn.textContent = 'Abrir chat';
       openChatBtn.addEventListener('click', () => {
-        const opened = openDirectChatForContact(pin, alias);
-        if (opened) {
-          panel.classList.remove('is-open');
-        } else {
-          const existingHint = panel.querySelector('.pin-contacts-empty');
-          if (existingHint) existingHint.remove();
-          const hint = document.createElement('div');
-          hint.className = 'pin-contacts-empty';
-          hint.textContent = `No se encontró un chat abierto para ${alias || pin} en la lista actual.`;
-          panel.prepend(hint);
-        }
+        panel.classList.remove('is-open');
+        openDirectChatForContact(pin, alias);
       });
 
       actions.appendChild(openChatBtn);
