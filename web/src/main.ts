@@ -4827,6 +4827,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 /* === MR GIL CONTACTS DRAWER HOOK === */
 (() => {
   const PIN_RE = /^[A-Z0-9_-]{3,24}$/;
+  let cameFromContactsDrawer = false;
 
   const hideTopContactsButtons = () => {
     const candidates = document.querySelectorAll<HTMLElement>(
@@ -5041,6 +5042,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
     const backdrop = document.querySelector<HTMLElement>('.sidebar-backdrop, .drawer-backdrop, .mobile-backdrop');
     backdrop?.click();
+    try {
+      window.history.pushState({ pinDirectChat: true }, '', window.location.href);
+    } catch {}
   };
 
   const cardMatchesPinOrAlias = (card: HTMLElement, pinUpper: string, pinLower: string, aliasLower: string): boolean => {
@@ -5068,6 +5072,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     );
 
     if (matchedCard) {
+      cameFromContactsDrawer = true;
       matchedCard.click();
       switchToChatViewInMobile();
       focusChatComposer();
@@ -5165,27 +5170,74 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     });
   };
 
-  document.addEventListener('click', async (ev) => {
-    const btn = (ev.target as HTMLElement | null)?.closest('#btn-open-contacts-sidebar') as HTMLButtonElement | null;
-    if (!btn) return;
-
-    const anchor = document.getElementById('pin-contacts-anchor');
-    if (!anchor) return;
-
-    let panel = document.getElementById('pin-contacts-dropdown-panel');
-    if (!panel) {
-      panel = document.createElement('div');
-      panel.id = 'pin-contacts-dropdown-panel';
-      panel.className = 'pin-contacts-list-panel';
-      anchor.appendChild(panel);
+  const restorePreviousViewFromChat = async () => {
+    document.body.classList.remove('pin-direct-chat-active');
+    const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar');
+    if (sidebar) {
+      sidebar.classList.remove('collapsed', 'is-collapsed');
     }
 
-    const willOpen = !panel.classList.contains('is-open');
-    panel.classList.toggle('is-open', willOpen);
-    btn.setAttribute('aria-expanded', String(willOpen));
+    if (cameFromContactsDrawer) {
+      cameFromContactsDrawer = false;
+      const contactsBtn = document.getElementById('btn-open-contacts-sidebar') as HTMLButtonElement | null;
+      const anchor = document.getElementById('pin-contacts-anchor');
+      if (contactsBtn && anchor) {
+        let panel = document.getElementById('pin-contacts-dropdown-panel');
+        if (!panel) {
+          panel = document.createElement('div');
+          panel.id = 'pin-contacts-dropdown-panel';
+          panel.className = 'pin-contacts-list-panel';
+          anchor.appendChild(panel);
+        }
+        panel.classList.add('is-open');
+        contactsBtn.setAttribute('aria-expanded', 'true');
+        await renderContactsPanel(panel);
+        contactsBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+  };
 
-    if (willOpen) {
-      await renderContactsPanel(panel);
+  document.addEventListener('click', async (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    const btn = target.closest('#btn-open-contacts-sidebar') as HTMLButtonElement | null;
+    if (btn) {
+      const anchor = document.getElementById('pin-contacts-anchor');
+      if (!anchor) return;
+
+      let panel = document.getElementById('pin-contacts-dropdown-panel');
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.id = 'pin-contacts-dropdown-panel';
+        panel.className = 'pin-contacts-list-panel';
+        anchor.appendChild(panel);
+      }
+
+      const willOpen = !panel.classList.contains('is-open');
+      panel.classList.toggle('is-open', willOpen);
+      btn.setAttribute('aria-expanded', String(willOpen));
+
+      if (willOpen) {
+        await renderContactsPanel(panel);
+      }
+      return;
+    }
+
+    const backBtn = target.closest(
+      '#chat-active button, [id*="back" i], [class*="back" i], button[aria-label*="volver" i], button[aria-label*="atrás" i], button[aria-label*="back" i]'
+    ) as HTMLElement | null;
+    if (backBtn && (backBtn.closest('#chat-active') || document.body.classList.contains('pin-direct-chat-active'))) {
+      const txt = (backBtn.textContent || '').trim();
+      if (txt.includes('←') || /volver|atrás|atras|back/i.test(txt) || backBtn.closest('#chat-active')) {
+        await restorePreviousViewFromChat();
+      }
+    }
+  });
+
+  window.addEventListener('popstate', () => {
+    if (document.body.classList.contains('pin-direct-chat-active')) {
+      void restorePreviousViewFromChat();
     }
   });
 

@@ -4409,4 +4409,11 @@ html body.pin-mobile-menu-open [data-pin-mobile-collapsible="true"] {
     max-width: 100% !important;
     flex: 1 1 auto !important;
   }
+  body:not(.pin-direct-chat-active) aside.sidebar,
+  body:not(.pin-direct-chat-active) .sidebar {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
 }
