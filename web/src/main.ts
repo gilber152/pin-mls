@@ -5047,6 +5047,19 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     backdrop?.click();
   };
 
+  const isFolderOrInviteElement = (el: HTMLElement): boolean => {
+    const forbiddenText = (el.textContent || '').toLowerCase();
+    const hasFolderContext = Boolean(
+      el.closest('[class*="folder" i], [id*="folder" i], [data-folder], [class*="carpeta" i], [id*="carpeta" i]')
+    );
+    return (
+      hasFolderContext ||
+      forbiddenText.includes('carpeta') ||
+      forbiddenText.includes('folder') ||
+      forbiddenText.includes('invitar por pin')
+    );
+  };
+
   const openDirectChatForContact = (pin: string, alias: string): boolean => {
     const normalizedPin = pin.trim().toUpperCase();
     const normalizedAlias = alias.trim().toLowerCase();
@@ -5057,28 +5070,35 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       `#list-chats [data-chat-id="${normalizedPin}"]`,
       `#list-chats [data-group-id="${normalizedPin}"]`,
       `#list-chats [data-thread-id="${normalizedPin}"]`,
-      `[data-pin="${normalizedPin}"]`,
-      `[data-peer-pin="${normalizedPin}"]`,
     ];
 
     for (const sel of exactSelectors) {
       const matches = Array.from(document.querySelectorAll<HTMLElement>(sel)).filter(
-        (el) => !el.closest('#pin-contacts-dropdown-panel') && !el.closest('#pin-contacts-anchor')
+        (el) =>
+          !el.closest('#pin-contacts-dropdown-panel') &&
+          !el.closest('#pin-contacts-anchor') &&
+          !isFolderOrInviteElement(el)
       );
       if (matches.length > 0) {
         const targetEl =
           (matches[0].closest('button, a, [role="button"], li, .chat-item, .conversation-item') as HTMLElement | null) ||
           matches[0];
-        targetEl.click();
-        closeMobileSidebarIfNeeded();
-        focusChatComposer();
-        return true;
+        if (!isFolderOrInviteElement(targetEl)) {
+          targetEl.click();
+          closeMobileSidebarIfNeeded();
+          focusChatComposer();
+          return true;
+        }
       }
     }
 
     const chatCandidates = Array.from(
       document.querySelectorAll<HTMLElement>('#list-chats li, #list-chats button, #list-chats a, #list-chats > div')
-    ).filter((el) => !el.closest('#pin-contacts-dropdown-panel'));
+    ).filter(
+      (el) =>
+        !el.closest('#pin-contacts-dropdown-panel') &&
+        !isFolderOrInviteElement(el)
+    );
 
     for (const candidate of chatCandidates) {
       const txt = (candidate.textContent || '').toLowerCase();
@@ -5089,29 +5109,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           (candidate.matches('button, a, [role="button"]')
             ? candidate
             : (candidate.querySelector('button, a, [role="button"]') as HTMLElement | null)) || candidate;
-        clickable.click();
-        closeMobileSidebarIfNeeded();
-        focusChatComposer();
-        return true;
+        if (!isFolderOrInviteElement(clickable)) {
+          clickable.click();
+          closeMobileSidebarIfNeeded();
+          focusChatComposer();
+          return true;
+        }
       }
-    }
-
-    const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
-    if (inviteInput) {
-      inviteInput.value = normalizedPin;
-      inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
-      inviteInput.dispatchEvent(new Event('change', { bubbles: true }));
-      const form = inviteInput.closest('form');
-      const submitBtn =
-        (form?.querySelector('button[type="submit"], .btn-primary') as HTMLButtonElement | null) ||
-        (inviteInput.parentElement?.querySelector('button') as HTMLButtonElement | null);
-      if (submitBtn) {
-        submitBtn.click();
-        closeMobileSidebarIfNeeded();
-        focusChatComposer();
-        return true;
-      }
-      inviteInput.focus();
     }
 
     return false;
@@ -5181,8 +5185,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       openChatBtn.className = 'pin-contact-action-btn';
       openChatBtn.textContent = 'Abrir chat';
       openChatBtn.addEventListener('click', () => {
-        panel.classList.remove('is-open');
-        openDirectChatForContact(pin, alias);
+        const opened = openDirectChatForContact(pin, alias);
+        if (opened) {
+          panel.classList.remove('is-open');
+        } else {
+          const existingHint = panel.querySelector('.pin-contacts-empty');
+          if (existingHint) existingHint.remove();
+          const hint = document.createElement('div');
+          hint.className = 'pin-contacts-empty';
+          hint.textContent = `No se encontró un chat abierto para ${alias || pin} en la lista actual.`;
+          panel.prepend(hint);
+        }
       });
 
       actions.appendChild(openChatBtn);
