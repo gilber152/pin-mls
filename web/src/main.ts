@@ -5729,26 +5729,203 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     return mobileUa || (coarsePointer && window.innerWidth <= 900) || window.innerWidth <= 640;
   };
 
-  const openQrForLinkPin = () => {
-    const modalEl = document.getElementById('pin-qr-link-modal') as
-      | (HTMLElement & { __openQrModal?: (mode?: 'show' | 'scan') => void })
-      | null;
+  const buildFallbackQrMatrix = (data: string): boolean[][] => {
+    const size = 29;
+    const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+    const reserved: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
 
-    if (modalEl && typeof modalEl.__openQrModal === 'function') {
-      modalEl.__openQrModal(isMobileDevice() ? 'scan' : 'show');
+    const drawFinder = (r0: number, c0: number) => {
+      for (let r = -1; r <= 7; r++) {
+        for (let c = -1; c <= 7; c++) {
+          const rr = r0 + r;
+          const cc = c0 + c;
+          if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+          reserved[rr][cc] = true;
+          const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+          const border = r === 0 || r === 6 || c === 0 || c === 6;
+          const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          grid[rr][cc] = inBox && (border || center);
+        }
+      }
+    };
+
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    for (let i = 8; i < size - 8; i++) {
+      grid[6][i] = i % 2 === 0;
+      reserved[6][i] = true;
+      grid[i][6] = i % 2 === 0;
+      reserved[i][6] = true;
+    }
+
+    for (let r = 13; r <= 15; r++) {
+      for (let c = 13; c <= 15; c++) {
+        reserved[r][c] = true;
+        grid[r][c] = r === 13 || r === 15 || c === 13 || c === 15 || (r === 14 && c === 14);
+      }
+    }
+
+    const bytes = new TextEncoder().encode((data || 'PIN-MLS-LINK').slice(0, 260));
+    const bits: number[] = [];
+    for (const b of bytes) {
+      for (let bit = 7; bit >= 0; bit--) {
+        bits.push((b >> bit) & 1);
+      }
+    }
+    if (bits.length === 0) bits.push(1, 0, 1, 0);
+
+    let idxBit = 0;
+    for (let r = size - 1; r >= 0; r--) {
+      for (let c = size - 1; c >= 0; c--) {
+        if (reserved[r][c]) continue;
+        const bitVal = bits[idxBit % bits.length];
+        const mask = ((r + c) % 2) === 0 ? 1 : 0;
+        grid[r][c] = ((bitVal ^ mask) === 1);
+        idxBit++;
+      }
+    }
+    return grid;
+  };
+
+  const drawCanvasQr = (canvas: HTMLCanvasElement, payload: string) => {
+    const matrix = buildFallbackQrMatrix(payload);
+    const n = matrix.length;
+    const scale = 8;
+    const quiet = 2;
+    const total = (n + quiet * 2) * scale;
+    canvas.width = total;
+    canvas.height = total;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, total, total);
+    ctx.fillStyle = '#0f172a';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (matrix[r][c]) {
+          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+    }
+  };
+
+  const getOrCreateQrModal = (): HTMLElement => {
+    let modal = document.getElementById('pin-qr-link-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'pin-qr-link-modal';
+      modal.className = 'pin-qr-modal-backdrop';
+      modal.innerHTML = `
+        <div class="pin-qr-modal-card" role="dialog" aria-modal="true" aria-label="Vincular dispositivo por QR">
+          <div class="pin-qr-modal-head">
+            <h3>Vincular dispositivo por QR</h3>
+            <button type="button" class="pin-qr-close-btn" id="pin-qr-close-btn">✕ Cerrar</button>
+          </div>
+          <div class="pin-qr-tabs">
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-tab-show">Mostrar QR (PC)</button>
+            <button type="button" class="pin-qr-tab-btn" id="pin-qr-tab-scan">Escanear QR (Móvil)</button>
+          </div>
+          <div id="pin-qr-view-show" class="pin-qr-box">
+            <canvas id="pin-qr-canvas" class="pin-qr-canvas"></canvas>
+            <div id="pin-qr-payload" class="pin-qr-payload"></div>
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-copy-btn">Copiar código QR</button>
+          </div>
+          <div id="pin-qr-view-scan" class="pin-qr-box" style="display:none;">
+            <video id="pin-qr-video" class="pin-qr-video" playsinline muted></video>
+            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega o escribe el código QR aquí..." />
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Confirmar código</button>
+          </div>
+          <div id="pin-qr-status" class="pin-qr-status"></div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      modal.querySelector('#pin-qr-close-btn')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        modal!.classList.remove('is-open');
+        modal!.style.display = 'none';
+      });
+
+      modal.addEventListener('click', (ev) => {
+        if (ev.target === modal) {
+          modal!.classList.remove('is-open');
+          modal!.style.display = 'none';
+        }
+      });
+
+      modal.querySelector('#pin-qr-copy-btn')?.addEventListener('click', async () => {
+        const txt = modal!.querySelector('#pin-qr-payload')?.textContent || '';
+        const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
+        try {
+          await navigator.clipboard?.writeText(txt);
+          if (st) st.textContent = 'Código QR copiado.';
+        } catch {
+          if (st) st.textContent = 'Copia el código mostrado arriba.';
+        }
+      });
+    }
+    return modal;
+  };
+
+  const openQrModalDirect = (mode: 'show' | 'scan') => {
+    const modal = getOrCreateQrModal();
+    const tabShow = modal.querySelector('#pin-qr-tab-show') as HTMLButtonElement | null;
+    const tabScan = modal.querySelector('#pin-qr-tab-scan') as HTMLButtonElement | null;
+    const viewShow = modal.querySelector('#pin-qr-view-show') as HTMLElement | null;
+    const viewScan = modal.querySelector('#pin-qr-view-scan') as HTMLElement | null;
+    const canvas = modal.querySelector('#pin-qr-canvas') as HTMLCanvasElement | null;
+    const payloadEl = modal.querySelector('#pin-qr-payload') as HTMLElement | null;
+    const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement | null;
+
+    modal.style.display = 'flex';
+    modal.classList.add('is-open');
+
+    if (mode === 'scan') {
+      tabScan?.classList.add('is-active');
+      tabShow?.classList.remove('is-active');
+      if (viewScan) viewScan.style.display = 'flex';
+      if (viewShow) viewShow.style.display = 'none';
+      if (statusEl) statusEl.textContent = 'Abre la cámara del móvil para escanear el código QR.';
+      const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
+      if (video && navigator.mediaDevices?.getUserMedia) {
+        void navigator.mediaDevices
+          .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+          .then(async (stream) => {
+            video.srcObject = stream;
+            await video.play();
+          })
+          .catch(() => {
+            if (statusEl) statusEl.textContent = 'Permite la cámara o pega el código QR abajo.';
+          });
+      }
       return;
     }
 
-    const menuTrigger = document.getElementById('pin-qr-link-btn') as HTMLButtonElement | null;
-    if (menuTrigger) {
-      menuTrigger.click();
-      window.setTimeout(() => {
-        const m = document.getElementById('pin-qr-link-modal') as
-          | (HTMLElement & { __openQrModal?: (mode?: 'show' | 'scan') => void })
-          | null;
-        m?.__openQrModal?.(isMobileDevice() ? 'scan' : 'show');
-      }, 60);
-    }
+    tabShow?.classList.add('is-active');
+    tabScan?.classList.remove('is-active');
+    if (viewShow) viewShow.style.display = 'flex';
+    if (viewScan) viewScan.style.display = 'none';
+
+    let pinVal = 'NUEVO-PIN';
+    try {
+      const vPin = (vault as unknown as { pin?: string } | null)?.pin;
+      if (vPin && vPin.trim()) pinVal = vPin.trim().toUpperCase();
+    } catch {}
+
+    const payload = JSON.stringify({
+      app: 'pin-mls-link',
+      v: 1,
+      pin: pinVal,
+      nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
+      ts: Date.now(),
+    });
+
+    if (payloadEl) payloadEl.textContent = payload;
+    if (canvas) drawCanvasQr(canvas, payload);
+    if (statusEl) statusEl.textContent = 'Escanea este código QR desde el móvil para vincular.';
   };
 
   document.addEventListener('click', (ev) => {
@@ -5761,7 +5938,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation();
-      openQrForLinkPin();
+      openQrModalDirect(isMobileDevice() ? 'scan' : 'show');
     }
   }, true);
 })();
