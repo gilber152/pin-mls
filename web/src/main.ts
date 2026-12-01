@@ -5722,11 +5722,25 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
 /* === MR GIL LINKQR BUTTON PC-QR / MOBILE-SCAN HOOK === */
 (() => {
+  let activeQrStream: MediaStream | null = null;
+  let activeScanRaf: number | null = null;
+
   const isMobileDevice = (): boolean => {
     const ua = navigator.userAgent || '';
     const mobileUa = /android|iphone|ipad|ipod|mobile|windows phone/i.test(ua);
     const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     return mobileUa || (coarsePointer && window.innerWidth <= 900) || window.innerWidth <= 640;
+  };
+
+  const stopQrCamera = () => {
+    if (activeScanRaf !== null) {
+      window.cancelAnimationFrame(activeScanRaf);
+      activeScanRaf = null;
+    }
+    if (activeQrStream) {
+      activeQrStream.getTracks().forEach((t) => t.stop());
+      activeQrStream = null;
+    }
   };
 
   const buildFallbackQrMatrix = (data: string): boolean[][] => {
@@ -5811,6 +5825,48 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   };
 
+  const handleScannedQrPayload = async (rawCode: string, statusEl: HTMLElement | null) => {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return;
+    stopQrCamera();
+    if (statusEl) statusEl.textContent = 'Código QR leído. Vinculando y sincronizando...';
+
+    let targetPin = '';
+    try {
+      const obj = JSON.parse(trimmed) as { pin?: string };
+      if (obj?.pin) targetPin = String(obj.pin).trim().toUpperCase();
+    } catch {
+      const match = trimmed.match(/[A-Z0-9]{4}-?[A-Z0-9]{4}/i);
+      if (match) targetPin = match[0].toUpperCase();
+    }
+
+    if (targetPin && targetPin !== 'NUEVO-PIN') {
+      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+      if (inviteInput) {
+        inviteInput.value = targetPin;
+        inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+
+    try {
+      if (typeof syncNow === 'function') {
+        await syncNow();
+      }
+      if (typeof renderAll === 'function') {
+        renderAll();
+      }
+      if (statusEl) {
+        statusEl.textContent = targetPin && targetPin !== 'NUEVO-PIN'
+          ? `Vinculación iniciada con ${targetPin}. Sincronizado.`
+          : 'Código QR procesado y sincronizado.';
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Error al vincular: ${(err as Error).message}`;
+      }
+    }
+  };
+
   const getOrCreateQrModal = (): HTMLElement => {
     let modal = document.getElementById('pin-qr-link-modal');
     if (!modal) {
@@ -5820,7 +5876,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       modal.innerHTML = `
         <div class="pin-qr-modal-card" role="dialog" aria-modal="true" aria-label="Vincular dispositivo por QR">
           <div class="pin-qr-modal-head">
-            <h3>Vincular dispositivo por QR</h3>
+            <h3 id="pin-qr-modal-title">Vincular dispositivo por QR</h3>
             <button type="button" class="pin-qr-close-btn" id="pin-qr-close-btn">✕ Cerrar</button>
           </div>
           <div class="pin-qr-tabs">
@@ -5842,17 +5898,21 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       `;
       document.body.appendChild(modal);
 
+      const closeModal = () => {
+        stopQrCamera();
+        modal!.classList.remove('is-open');
+        modal!.style.display = 'none';
+      };
+
       modal.querySelector('#pin-qr-close-btn')?.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        modal!.classList.remove('is-open');
-        modal!.style.display = 'none';
+        closeModal();
       });
 
       modal.addEventListener('click', (ev) => {
         if (ev.target === modal) {
-          modal!.classList.remove('is-open');
-          modal!.style.display = 'none';
+          closeModal();
         }
       });
 
@@ -5866,46 +5926,89 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           if (st) st.textContent = 'Copia el código mostrado arriba.';
         }
       });
+
+      modal.querySelector('#pin-qr-apply-manual-btn')?.addEventListener('click', () => {
+        const inputEl = modal!.querySelector('#pin-qr-manual-input') as HTMLInputElement | null;
+        const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
+        void handleScannedQrPayload(inputEl?.value || '', st);
+      });
     }
     return modal;
   };
 
-  const openQrModalDirect = (mode: 'show' | 'scan') => {
+  const openQrModalDirect = (mode: 'show' | 'scan', customTitle?: string) => {
+    stopQrCamera();
     const modal = getOrCreateQrModal();
-    const tabShow = modal.querySelector('#pin-qr-tab-show') as HTMLButtonElement | null;
-    const tabScan = modal.querySelector('#pin-qr-tab-scan') as HTMLButtonElement | null;
+    const titleEl = modal.querySelector('#pin-qr-modal-title') as HTMLElement | null;
     const viewShow = modal.querySelector('#pin-qr-view-show') as HTMLElement | null;
     const viewScan = modal.querySelector('#pin-qr-view-scan') as HTMLElement | null;
     const canvas = modal.querySelector('#pin-qr-canvas') as HTMLCanvasElement | null;
     const payloadEl = modal.querySelector('#pin-qr-payload') as HTMLElement | null;
     const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement | null;
 
+    if (titleEl) {
+      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Escanear QR)' : 'Vincular dispositivo por QR');
+    }
+
     modal.style.display = 'flex';
     modal.classList.add('is-open');
 
     if (mode === 'scan') {
-      tabScan?.classList.add('is-active');
-      tabShow?.classList.remove('is-active');
       if (viewScan) viewScan.style.display = 'flex';
       if (viewShow) viewShow.style.display = 'none';
-      if (statusEl) statusEl.textContent = 'Abre la cámara del móvil para escanear el código QR.';
+      if (statusEl) statusEl.textContent = 'Abriendo cámara para escanear el QR de la PC...';
+
       const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
-      if (video && navigator.mediaDevices?.getUserMedia) {
-        void navigator.mediaDevices
-          .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
-          .then(async (stream) => {
-            video.srcObject = stream;
-            await video.play();
-          })
-          .catch(() => {
-            if (statusEl) statusEl.textContent = 'Permite la cámara o pega el código QR abajo.';
-          });
+      if (!video || !navigator.mediaDevices?.getUserMedia) {
+        if (statusEl) statusEl.textContent = 'Cámara no disponible. Pega el código QR de la PC abajo.';
+        return;
       }
+
+      void navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        .then(async (stream) => {
+          activeQrStream = stream;
+          video.srcObject = stream;
+          await video.play();
+
+          const DetectorCtor = (window as unknown as {
+            BarcodeDetector?: new (opts: { formats: string[] }) => {
+              detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+            };
+          }).BarcodeDetector;
+
+          if (!DetectorCtor) {
+            if (statusEl) statusEl.textContent = 'Cámara activa. Si no detecta automático, pega el código QR abajo.';
+            return;
+          }
+
+          const detector = new DetectorCtor({ formats: ['qr_code'] });
+          if (statusEl) statusEl.textContent = 'Apunta la cámara al código QR que aparece en tu PC...';
+
+          const scanLoop = async () => {
+            if (!modal.classList.contains('is-open') || !activeQrStream) return;
+            try {
+              const detected = await detector.detect(video);
+              if (detected.length > 0 && detected[0].rawValue) {
+                await handleScannedQrPayload(detected[0].rawValue, statusEl);
+                return;
+              }
+            } catch {}
+            activeScanRaf = window.requestAnimationFrame(() => {
+              void scanLoop();
+            });
+          };
+
+          activeScanRaf = window.requestAnimationFrame(() => {
+            void scanLoop();
+          });
+        })
+        .catch(() => {
+          if (statusEl) statusEl.textContent = 'Permite el acceso a la cámara o pega el código QR abajo.';
+        });
       return;
     }
 
-    tabShow?.classList.add('is-active');
-    tabScan?.classList.remove('is-active');
     if (viewShow) viewShow.style.display = 'flex';
     if (viewScan) viewScan.style.display = 'none';
 
@@ -5928,17 +6031,75 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (statusEl) statusEl.textContent = 'Escanea este código QR desde el móvil para vincular.';
   };
 
+  const injectVincularPcInMenu = () => {
+    const containers = Array.from(document.querySelectorAll<HTMLElement>('dialog, aside, nav, section, div')).filter((el) => {
+      if (el.id === 'pin-qr-link-modal' || el.id === 'pin-contacts-popover') return false;
+      const isVisible = el.offsetParent !== null || (el instanceof HTMLDialogElement && el.open);
+      if (!isVisible) return false;
+      const idClass = `${el.id} ${el.className}`.toLowerCase();
+      const txt = (el.textContent || '').toLowerCase();
+      return (
+        idClass.includes('menu') ||
+        idClass.includes('drawer') ||
+        idClass.includes('settings') ||
+        idClass.includes('config') ||
+        (txt.includes('dispositivos') && (txt.includes('respaldo') || txt.includes('cerrar sesión')))
+      );
+    });
+
+    for (const container of containers) {
+      const legacyBtn = container.querySelector('#pin-qr-link-btn');
+      if (legacyBtn) legacyBtn.remove();
+
+      if (container.querySelector('#pin-menu-link-pc-btn')) continue;
+
+      const btn = document.createElement('button');
+      btn.id = 'pin-menu-link-pc-btn';
+      btn.type = 'button';
+      btn.className = 'pin-qr-menu-item';
+      btn.textContent = '📷 Vincular PC';
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openQrModalDirect('scan', 'Vincular PC');
+      });
+
+      const refBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        /dispositivos|respaldo|cerrar sesión/i.test((b.textContent || '').trim())
+      );
+      if (refBtn && refBtn.parentElement === container) {
+        container.insertBefore(btn, refBtn);
+      } else {
+        container.appendChild(btn);
+      }
+      break;
+    }
+  };
+
   document.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement | null;
     const btn = target?.closest('button, a, [role="button"]') as HTMLElement | null;
     if (!btn) return;
 
     const label = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+    const idClass = `${btn.id} ${btn.className}`.toLowerCase();
+
     if (label.includes('vincular a un pin existente') || label.includes('linkqr')) {
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation();
       openQrModalDirect(isMobileDevice() ? 'scan' : 'show');
+      return;
+    }
+
+    if (
+      label === 'menú' ||
+      label === 'menu' ||
+      label.endsWith(' menú') ||
+      label.endsWith(' menu') ||
+      idClass.includes('menu')
+    ) {
+      window.setTimeout(injectVincularPcInMenu, 60);
     }
   }, true);
 })();
