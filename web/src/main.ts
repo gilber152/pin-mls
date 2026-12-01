@@ -5440,3 +5440,250 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, true);
 })();
+
+/* === MR GIL CONTACT NAME LONG-PRESS HOOK === */
+(() => {
+  const LONG_PRESS_MS = 520;
+  let pressTimer: number | null = null;
+  let suppressNextClick = false;
+
+  const closeLongPressMenu = () => {
+    const menu = document.getElementById('pin-contact-lp-menu');
+    if (menu) {
+      menu.classList.remove('is-open');
+      menu.style.display = 'none';
+      menu.removeAttribute('data-pin');
+      menu.removeAttribute('data-alias');
+    }
+  };
+
+  const persistVaultSafely = async () => {
+    try {
+      if (vault && typeof saveVault === 'function') {
+        await saveVault(vault);
+      }
+    } catch {}
+    try {
+      if (typeof renderAll === 'function') {
+        renderAll();
+      }
+    } catch {}
+  };
+
+  const editContactAlias = async (pin: string, currentAlias: string) => {
+    const cleanPin = pin.trim().toUpperCase();
+    if (!cleanPin) return;
+    const nextAliasRaw = window.prompt(`Editar alias para ${cleanPin}:`, currentAlias || cleanPin);
+    if (nextAliasRaw === null) return;
+    const nextAlias = nextAliasRaw.trim();
+    if (!nextAlias) return;
+
+    try {
+      const vObj = vault as unknown as { contacts?: Array<Record<string, unknown>> } | null;
+      if (vObj && Array.isArray(vObj.contacts)) {
+        const found = vObj.contacts.find((c) => String(c?.pin ?? '').trim().toUpperCase() === cleanPin);
+        if (found) {
+          found.alias_local = nextAlias;
+          found.alias = nextAlias;
+        } else {
+          vObj.contacts.push({ pin: cleanPin, alias_local: nextAlias, alias: nextAlias });
+        }
+      }
+    } catch {}
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        const lk = k.toLowerCase();
+        if (!lk.includes('alias') && !lk.includes('contact')) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const rec = parsed as Record<string, unknown>;
+            if (Object.prototype.hasOwnProperty.call(rec, cleanPin)) {
+              const curVal = rec[cleanPin];
+              if (typeof curVal === 'string') {
+                rec[cleanPin] = nextAlias;
+              } else if (curVal && typeof curVal === 'object') {
+                (curVal as Record<string, unknown>).alias_local = nextAlias;
+                (curVal as Record<string, unknown>).alias = nextAlias;
+              }
+              localStorage.setItem(k, JSON.stringify(rec));
+            }
+          }
+        } catch {}
+      }
+    } catch {}
+
+    await persistVaultSafely();
+    const pop = document.getElementById('pin-contacts-popover');
+    if (pop && pop.classList.contains('is-open')) {
+      pop.classList.remove('is-open');
+      pop.style.display = 'none';
+      const btn = document.getElementById('btn-open-contacts-sidebar');
+      btn?.click();
+    }
+  };
+
+  const deleteContactByPin = async (pin: string, alias: string) => {
+    const cleanPin = pin.trim().toUpperCase();
+    if (!cleanPin) return;
+    const ok = window.confirm(`¿Eliminar contacto "${alias || cleanPin}" (${cleanPin})?`);
+    if (!ok) return;
+
+    try {
+      const vObj = vault as unknown as { contacts?: Array<Record<string, unknown>> } | null;
+      if (vObj && Array.isArray(vObj.contacts)) {
+        vObj.contacts = vObj.contacts.filter((c) => String(c?.pin ?? '').trim().toUpperCase() !== cleanPin);
+      }
+    } catch {}
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        const lk = k.toLowerCase();
+        if (!lk.includes('alias') && !lk.includes('contact')) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const rec = parsed as Record<string, unknown>;
+            if (Object.prototype.hasOwnProperty.call(rec, cleanPin)) {
+              delete rec[cleanPin];
+              localStorage.setItem(k, JSON.stringify(rec));
+            }
+          }
+        } catch {}
+      }
+    } catch {}
+
+    await persistVaultSafely();
+    const pop = document.getElementById('pin-contacts-popover');
+    if (pop && pop.classList.contains('is-open')) {
+      pop.classList.remove('is-open');
+      pop.style.display = 'none';
+      const btn = document.getElementById('btn-open-contacts-sidebar');
+      btn?.click();
+    }
+  };
+
+  const ensureLongPressMenu = (): HTMLElement => {
+    let menu = document.getElementById('pin-contact-lp-menu');
+    if (menu) return menu;
+
+    menu = document.createElement('div');
+    menu.id = 'pin-contact-lp-menu';
+    menu.className = 'pin-contact-lp-menu';
+    menu.style.display = 'none';
+    menu.innerHTML = `
+      <button type="button" class="pin-contact-lp-btn" id="pin-contact-lp-edit">✏️ Editar Alias</button>
+      <button type="button" class="pin-contact-lp-btn is-danger" id="pin-contact-lp-delete">🗑️ Eliminar contacto</button>
+    `;
+    document.body.appendChild(menu);
+
+    menu.querySelector('#pin-contact-lp-edit')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const pin = menu!.getAttribute('data-pin') || '';
+      const alias = menu!.getAttribute('data-alias') || '';
+      closeLongPressMenu();
+      void editContactAlias(pin, alias);
+    });
+
+    menu.querySelector('#pin-contact-lp-delete')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const pin = menu!.getAttribute('data-pin') || '';
+      const alias = menu!.getAttribute('data-alias') || '';
+      closeLongPressMenu();
+      void deleteContactByPin(pin, alias);
+    });
+
+    return menu;
+  };
+
+  const openLongPressMenuAt = (nameEl: HTMLElement, clientX?: number, clientY?: number) => {
+    const card = nameEl.closest('.pin-contact-item-card') as HTMLElement | null;
+    const openBtn = card?.querySelector('.pin-contact-item-open') as HTMLElement | null;
+    const pin = (openBtn?.dataset.pin || card?.querySelector('.pin-contact-item-pin')?.textContent || '')
+      .replace(/^PIN:s*/i, '')
+      .trim()
+      .toUpperCase();
+    const alias = (nameEl.textContent || pin).trim();
+    if (!pin) return;
+
+    const menu = ensureLongPressMenu();
+    menu.setAttribute('data-pin', pin);
+    menu.setAttribute('data-alias', alias);
+
+    const rect = nameEl.getBoundingClientRect();
+    const x = typeof clientX === 'number' && clientX > 0 ? clientX : rect.left;
+    const y = typeof clientY === 'number' && clientY > 0 ? clientY : rect.bottom + 6;
+
+    menu.style.display = 'flex';
+    menu.classList.add('is-open');
+
+    const menuWidth = menu.offsetWidth || 180;
+    const menuHeight = menu.offsetHeight || 86;
+    const clampedX = Math.max(10, Math.min(x, window.innerWidth - menuWidth - 10));
+    const clampedY = Math.max(10, Math.min(y, window.innerHeight - menuHeight - 10));
+
+    menu.style.left = `${clampedX}px`;
+    menu.style.top = `${clampedY}px`;
+    suppressNextClick = true;
+    window.setTimeout(() => {
+      suppressNextClick = false;
+    }, 350);
+  };
+
+  const clearPressTimer = () => {
+    if (pressTimer !== null) {
+      window.clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  };
+
+  document.addEventListener('pointerdown', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const nameEl = target?.closest('#pin-contacts-popover .pin-contact-item-name') as HTMLElement | null;
+    if (!nameEl) return;
+
+    clearPressTimer();
+    const px = ev.clientX;
+    const py = ev.clientY;
+    pressTimer = window.setTimeout(() => {
+      pressTimer = null;
+      openLongPressMenuAt(nameEl, px, py);
+    }, LONG_PRESS_MS);
+  }, true);
+
+  document.addEventListener('pointerup', clearPressTimer, true);
+  document.addEventListener('pointercancel', clearPressTimer, true);
+  document.addEventListener('pointermove', clearPressTimer, true);
+
+  document.addEventListener('contextmenu', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const nameEl = target?.closest('#pin-contacts-popover .pin-contact-item-name') as HTMLElement | null;
+    if (!nameEl) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    clearPressTimer();
+    openLongPressMenuAt(nameEl, ev.clientX, ev.clientY);
+  }, true);
+
+  document.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (suppressNextClick && target?.closest('#pin-contacts-popover .pin-contact-item-name')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    const menu = document.getElementById('pin-contact-lp-menu');
+    if (menu && menu.classList.contains('is-open') && !menu.contains(target)) {
+      closeLongPressMenu();
+    }
+  }, true);
+})();
