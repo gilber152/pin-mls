@@ -5255,6 +5255,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 (() => {
   const PIN_RE = /^[A-Z0-9-]{4,20}$/;
   const DELETED_KEY = 'pin_mls_deleted_contacts_v1';
+  const LONG_PRESS_MS = 480;
+
+  let pressTimer: number | null = null;
+  let suppressClickUntil = 0;
 
   const getDeletedSet = (): Set<string> => {
     try {
@@ -5293,7 +5297,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     } catch {}
   };
 
+  const closeLongPressMenu = () => {
+    const menu = document.getElementById('pin-contact-lp-menu');
+    if (!menu) return;
+    menu.classList.remove('is-open');
+    menu.style.display = 'none';
+    menu.removeAttribute('data-pin');
+    menu.removeAttribute('data-alias');
+  };
+
   const closeContactsPopover = () => {
+    closeLongPressMenu();
     const pop = document.getElementById('pin-contacts-popover');
     if (!pop) return;
     pop.classList.remove('is-open');
@@ -5402,17 +5416,12 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     body.querySelectorAll<HTMLButtonElement>('.pin-contact-item-open').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
         ev.stopPropagation();
+        ev.stopImmediatePropagation();
         openContactChat(btn.dataset.pin || '', btn.dataset.gid || undefined);
       });
     });
-  };
-
-  const openContactsPopover = () => {
-    const pop = ensureContactsPopover();
-    pop.style.display = 'flex';
-    pop.classList.add('is-open');
-    void renderContactsList(pop);
   };
 
   const ensureContactsPopover = (): HTMLElement => {
@@ -5432,79 +5441,26 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     `;
     document.body.appendChild(pop);
 
+    pop.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+    });
+
     const closeBtn = pop.querySelector('#pin-contacts-popover-close') as HTMLButtonElement | null;
     closeBtn?.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation();
       closeContactsPopover();
     });
 
     return pop;
   };
 
-  document.addEventListener('click', (ev) => {
-    const target = ev.target as HTMLElement | null;
-    if (!target) return;
-
-    const inviteBtn = target.closest('button') as HTMLButtonElement | null;
-    if (inviteBtn && /invitar/i.test((inviteBtn.textContent || '').trim())) {
-      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
-      const typedPin = (inviteInput?.value || '').trim().toUpperCase();
-      if (typedPin) {
-        setDeletedPin(typedPin, false);
-      }
-    }
-
-    if (target.id === 'pin-contacts-popover-close' || target.closest('#pin-contacts-popover-close')) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      closeContactsPopover();
-      return;
-    }
-
-    const pop = document.getElementById('pin-contacts-popover');
-    if (pop && pop.classList.contains('is-open') && pop.contains(target)) {
-      return;
-    }
-
-    const btn = target.closest('button, a, [role="button"]') as HTMLElement | null;
-    if (btn) {
-      const idLower = (btn.id || '').toLowerCase();
-      const textLower = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
-      if (
-        btn.id === 'btn-open-contacts-sidebar' ||
-        idLower.includes('contact') ||
-        textLower === 'contactos' ||
-        textLower.endsWith(' contactos')
-      ) {
-        ev.stopPropagation();
-        if (pop && pop.classList.contains('is-open')) {
-          closeContactsPopover();
-        } else {
-          openContactsPopover();
-        }
-        return;
-      }
-    }
-
-    if (pop && pop.classList.contains('is-open')) {
-      closeContactsPopover();
-    }
-  }, true);
-
-  // --- Menu al mantener presionado el nombre del contacto ---
-  const LONG_PRESS_MS = 480;
-  let pressTimer: number | null = null;
-  let suppressNextClick = false;
-
-  const closeLongPressMenu = () => {
-    const menu = document.getElementById('pin-contact-lp-menu');
-    if (menu) {
-      menu.classList.remove('is-open');
-      menu.style.display = 'none';
-      menu.removeAttribute('data-pin');
-      menu.removeAttribute('data-alias');
-    }
+  const openContactsPopover = () => {
+    const pop = ensureContactsPopover();
+    pop.style.display = 'flex';
+    pop.classList.add('is-open');
+    void renderContactsList(pop);
   };
 
   const applyEditedAlias = async (pin: string, nextAlias: string) => {
@@ -5536,10 +5492,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     await persistVaultAndRender();
 
-    const pop = document.getElementById('pin-contacts-popover');
-    if (pop && pop.classList.contains('is-open')) {
-      await renderContactsList(pop);
-    }
+    const pop = ensureContactsPopover();
+    pop.style.display = 'flex';
+    pop.classList.add('is-open');
+    await renderContactsList(pop);
   };
 
   const applyDeleteContact = async (pin: string) => {
@@ -5555,10 +5511,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     await persistVaultAndRender();
 
-    const pop = document.getElementById('pin-contacts-popover');
-    if (pop && pop.classList.contains('is-open')) {
-      await renderContactsList(pop);
-    }
+    const pop = ensureContactsPopover();
+    pop.style.display = 'flex';
+    pop.classList.add('is-open');
+    await renderContactsList(pop);
   };
 
   const ensureLongPressMenu = (): HTMLElement => {
@@ -5575,9 +5531,15 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     `;
     document.body.appendChild(menu);
 
+    menu.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+    });
+
     menu.querySelector('#pin-contact-lp-edit')?.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      suppressClickUntil = Date.now() + 600;
       const pin = menu!.getAttribute('data-pin') || '';
       const alias = menu!.getAttribute('data-alias') || '';
       closeLongPressMenu();
@@ -5590,6 +5552,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     menu.querySelector('#pin-contact-lp-delete')?.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      suppressClickUntil = Date.now() + 600;
       const pin = menu!.getAttribute('data-pin') || '';
       const alias = menu!.getAttribute('data-alias') || '';
       closeLongPressMenu();
@@ -5604,9 +5568,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
   const openLongPressMenuAt = (nameEl: HTMLElement, clientX?: number, clientY?: number) => {
     const card = nameEl.closest('.pin-contact-item-card') as HTMLElement | null;
-    const pin = (card?.getAttribute('data-contact-pin') || '')
-      .trim()
-      .toUpperCase();
+    const pin = (card?.getAttribute('data-contact-pin') || '').trim().toUpperCase();
     const alias = (card?.getAttribute('data-contact-alias') || nameEl.textContent || pin).trim();
     if (!pin) return;
 
@@ -5628,10 +5590,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     menu.style.left = `${clampedX}px`;
     menu.style.top = `${clampedY}px`;
-    suppressNextClick = true;
-    window.setTimeout(() => {
-      suppressNextClick = false;
-    }, 350);
+    suppressClickUntil = Date.now() + 550;
   };
 
   const clearPressTimer = () => {
@@ -5665,20 +5624,66 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (!nameEl) return;
     ev.preventDefault();
     ev.stopPropagation();
+    ev.stopImmediatePropagation();
     clearPressTimer();
     openLongPressMenuAt(nameEl, ev.clientX, ev.clientY);
   }, true);
 
   document.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement | null;
-    if (suppressNextClick && target?.closest('#pin-contacts-popover .pin-contact-item-name')) {
+    if (!target) return;
+
+    if (Date.now() < suppressClickUntil) {
       ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      return;
+    }
+
+    const menu = document.getElementById('pin-contact-lp-menu');
+    if (menu && menu.classList.contains('is-open')) {
+      if (menu.contains(target)) {
+        return;
+      }
+      closeLongPressMenu();
       ev.stopPropagation();
       return;
     }
-    const menu = document.getElementById('pin-contact-lp-menu');
-    if (menu && menu.classList.contains('is-open') && !menu.contains(target)) {
-      closeLongPressMenu();
+
+    const pop = document.getElementById('pin-contacts-popover');
+    if (pop && pop.classList.contains('is-open') && pop.contains(target)) {
+      return;
+    }
+
+    const btn = target.closest('button, a, [role="button"]') as HTMLElement | null;
+    if (btn) {
+      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+      if (/invitar/i.test((btn.textContent || '').trim()) && inviteInput?.value) {
+        setDeletedPin(inviteInput.value.trim().toUpperCase(), false);
+      }
+
+      const idLower = (btn.id || '').toLowerCase();
+      const textLower = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+      if (
+        btn.id === 'btn-open-contacts-sidebar' ||
+        idLower.includes('contact') ||
+        textLower === 'contactos' ||
+        textLower.endsWith(' contactos')
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        if (pop && pop.classList.contains('is-open')) {
+          closeContactsPopover();
+        } else {
+          openContactsPopover();
+        }
+        return;
+      }
+    }
+
+    if (pop && pop.classList.contains('is-open')) {
+      closeContactsPopover();
     }
   }, true);
 })();
