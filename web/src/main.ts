@@ -6099,7 +6099,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       label.endsWith(' menu') ||
       idClass.includes('menu')
     ) {
-      window.setTimeout(injectVincularPcInMenu, 60);
+      injectVincularPcInMenu(); window.setTimeout(injectVincularPcInMenu, 80); window.setTimeout(injectVincularPcInMenu, 260);
     }
   }, true);
 })();
