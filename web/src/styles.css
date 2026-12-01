@@ -4981,3 +4981,10 @@ body.pin-direct-chat-active #chat-active:not(.hidden) {
   border-color: #ef4444 !important;
   color: #ffffff !important;
 }
+
+/* === MR GIL HIDE QR MODE TABS === */
+#pin-qr-link-modal .pin-qr-tabs,
+#pin-qr-link-modal #pin-qr-tab-show,
+#pin-qr-link-modal #pin-qr-tab-scan {
+  display: none !important;
+}
