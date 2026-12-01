@@ -4097,6 +4097,24 @@ function openSettingsMenuModal(): void {
 
   const btnCloud = makeAction('☁️ Nube cifrada', 'btn-open-cloud-vault');
   const btnDevices = makeAction('📱 Dispositivos', 'btn-open-devices');
+  if (btnDevices.parentElement) { btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling); }
+  const btnLinkPc = makeAction('📷 Vincular PC', 'pin-menu-link-pc-btn');
+  btnLinkPc.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    overlay.remove();
+    const openFn = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
+    if (typeof openFn === 'function') {
+      openFn();
+    } else {
+      const m = document.getElementById('pin-qr-link-modal');
+      if (m) {
+        m.style.display = 'flex';
+        m.classList.add('is-open');
+      }
+      (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
+    }
+  });
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
 
   const btnInfoPin = document.createElement('button');
@@ -5975,6 +5993,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
             BarcodeDetector?: new (opts: { formats: string[] }) => {
               detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
             };
+  (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner = () => openQrModalDirect('scan', 'Vincular PC');
           }).BarcodeDetector;
 
           if (!DetectorCtor) {
