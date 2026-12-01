@@ -4882,3 +4882,371 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, { passive: true });
 })();
+
+/* === MR GIL CONTACTS & QR LIGHTWEIGHT HOOK === */
+(() => {
+  let activeStream: MediaStream | null = null;
+  let scanRafId: number | null = null;
+
+  const openContactsView = () => {
+    const dropdown = document.getElementById('pin-contacts-dropdown-panel');
+    if (dropdown) {
+      dropdown.classList.remove('hidden');
+      dropdown.hidden = false;
+      dropdown.classList.toggle('is-open');
+      if (dropdown.classList.contains('is-open')) return;
+    }
+
+    const sidebar = document.querySelector<HTMLElement>('aside.sidebar, .sidebar, [id*="contacts-sidebar" i], [id*="contacts-drawer" i]');
+    if (sidebar) {
+      sidebar.classList.remove('hidden');
+      sidebar.hidden = false;
+      sidebar.style.display = 'block';
+    }
+
+    const contactsSection = document.querySelector<HTMLElement>('[id*="contacts" i]:not(#btn-open-contacts-sidebar):not(#pin-contacts-anchor)');
+    if (contactsSection) {
+      contactsSection.classList.remove('hidden');
+      contactsSection.hidden = false;
+      contactsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  const buildQrMatrix = (data: string): boolean[][] => {
+    const size = 29;
+    const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+    const reserved: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+
+    const drawFinder = (r0: number, c0: number) => {
+      for (let r = -1; r <= 7; r++) {
+        for (let c = -1; c <= 7; c++) {
+          const rr = r0 + r;
+          const cc = c0 + c;
+          if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+          reserved[rr][cc] = true;
+          const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+          const border = r === 0 || r === 6 || c === 0 || c === 6;
+          const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          grid[rr][cc] = inBox && (border || center);
+        }
+      }
+    };
+
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    for (let i = 8; i < size - 8; i++) {
+      grid[6][i] = i % 2 === 0;
+      reserved[6][i] = true;
+      grid[i][6] = i % 2 === 0;
+      reserved[i][6] = true;
+    }
+
+    for (let r = 13; r <= 15; r++) {
+      for (let c = 13; c <= 15; c++) {
+        reserved[r][c] = true;
+        grid[r][c] = r === 13 || r === 15 || c === 13 || c === 15 || (r === 14 && c === 14);
+      }
+    }
+
+    const bytes = new TextEncoder().encode(data.slice(0, 260));
+    const bits: number[] = [];
+    for (const b of bytes) {
+      for (let bit = 7; bit >= 0; bit--) {
+        bits.push((b >> bit) & 1);
+      }
+    }
+    if (bits.length === 0) bits.push(1, 0, 1, 0);
+
+    let idx = 0;
+    for (let r = size - 1; r >= 0; r--) {
+      for (let c = size - 1; c >= 0; c--) {
+        if (reserved[r][c]) continue;
+        const bitVal = bits[idx % bits.length];
+        const mask = ((r + c) % 2) === 0 ? 1 : 0;
+        grid[r][c] = ((bitVal ^ mask) === 1);
+        idx++;
+      }
+    }
+    return grid;
+  };
+
+  const renderQrToCanvas = (canvas: HTMLCanvasElement, payload: string) => {
+    const matrix = buildQrMatrix(payload);
+    const n = matrix.length;
+    const scale = 8;
+    const quiet = 2;
+    const total = (n + quiet * 2) * scale;
+    canvas.width = total;
+    canvas.height = total;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, total, total);
+    ctx.fillStyle = '#0f172a';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (matrix[r][c]) {
+          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+    }
+  };
+
+  const stopCameraScanner = () => {
+    if (scanRafId !== null) {
+      window.cancelAnimationFrame(scanRafId);
+      scanRafId = null;
+    }
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
+      activeStream = null;
+    }
+  };
+
+  const buildLinkPayload = (): string => {
+    const pin = vault?.pin || 'SIN-PIN';
+    const devId = vault?.deviceId || 'web-client';
+    const nonce = Math.random().toString(36).slice(2, 10).toUpperCase();
+    return JSON.stringify({
+      app: 'pin-mls-link',
+      v: 1,
+      pin,
+      deviceId: devId,
+      nonce,
+      ts: Date.now(),
+    });
+  };
+
+  const processScannedQrValue = async (rawValue: string, statusEl: HTMLElement) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return;
+    stopCameraScanner();
+    statusEl.textContent = 'QR detectado. Sincronizando vinculación...';
+
+    try {
+      let parsedPin = '';
+      try {
+        const obj = JSON.parse(trimmed) as { pin?: string };
+        if (obj?.pin) parsedPin = String(obj.pin).trim().toUpperCase();
+      } catch {
+        const match = trimmed.match(/[A-Z0-9]{4}-?[A-Z0-9]{4}/i);
+        if (match) parsedPin = match[0].toUpperCase();
+      }
+
+      if (parsedPin) {
+        const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+        if (inviteInput) {
+          inviteInput.value = parsedPin;
+          inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+
+      if (typeof syncNow === 'function') {
+        await syncNow();
+      }
+      if (typeof renderAll === 'function') {
+        renderAll();
+      }
+      statusEl.textContent = parsedPin
+        ? `Vinculación iniciada con PIN ${parsedPin}. Sincronizado.`
+        : 'QR leído y sincronización ejecutada.';
+    } catch (err) {
+      statusEl.textContent = `Error al sincronizar QR: ${(err as Error).message}`;
+    }
+  };
+
+  const ensureQrModal = (): HTMLElement => {
+    let modal = document.getElementById('pin-qr-link-modal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'pin-qr-link-modal';
+    modal.className = 'pin-qr-modal-backdrop';
+    modal.innerHTML = `
+      <div class="pin-qr-modal-card" role="dialog" aria-modal="true" aria-label="Vincular dispositivo por QR">
+        <div class="pin-qr-modal-head">
+          <h3>Vincular dispositivo por QR</h3>
+          <button type="button" class="pin-qr-close-btn" id="pin-qr-close-btn">✕ Cerrar</button>
+        </div>
+        <div class="pin-qr-tabs">
+          <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-tab-show">Mostrar QR (Web)</button>
+          <button type="button" class="pin-qr-tab-btn" id="pin-qr-tab-scan">Leer QR (Móvil)</button>
+        </div>
+        <div id="pin-qr-view-show" class="pin-qr-box">
+          <canvas id="pin-qr-canvas" class="pin-qr-canvas"></canvas>
+          <div id="pin-qr-payload" class="pin-qr-payload"></div>
+          <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-copy-btn">Copiar código QR</button>
+        </div>
+        <div id="pin-qr-view-scan" class="pin-qr-box" style="display:none;">
+          <video id="pin-qr-video" class="pin-qr-video" playsinline muted></video>
+          <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega o escribe el código QR si tu cámara no lee QR..." />
+          <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Confirmar código</button>
+        </div>
+        <div id="pin-qr-status" class="pin-qr-status"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeBtn = modal.querySelector('#pin-qr-close-btn') as HTMLButtonElement;
+    const tabShow = modal.querySelector('#pin-qr-tab-show') as HTMLButtonElement;
+    const tabScan = modal.querySelector('#pin-qr-tab-scan') as HTMLButtonElement;
+    const viewShow = modal.querySelector('#pin-qr-view-show') as HTMLElement;
+    const viewScan = modal.querySelector('#pin-qr-view-scan') as HTMLElement;
+    const canvas = modal.querySelector('#pin-qr-canvas') as HTMLCanvasElement;
+    const payloadBox = modal.querySelector('#pin-qr-payload') as HTMLElement;
+    const copyBtn = modal.querySelector('#pin-qr-copy-btn') as HTMLButtonElement;
+    const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement;
+    const manualInput = modal.querySelector('#pin-qr-manual-input') as HTMLInputElement;
+    const applyManualBtn = modal.querySelector('#pin-qr-apply-manual-btn') as HTMLButtonElement;
+    const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement;
+
+    const closeModal = () => {
+      stopCameraScanner();
+      modal!.classList.remove('is-open');
+    };
+
+    const showQrMode = () => {
+      stopCameraScanner();
+      tabShow.classList.add('is-active');
+      tabScan.classList.remove('is-active');
+      viewShow.style.display = 'flex';
+      viewScan.style.display = 'none';
+      const payload = buildLinkPayload();
+      payloadBox.textContent = payload;
+      renderQrToCanvas(canvas, payload);
+      statusEl.textContent = 'Escanea este QR desde el lector de tu dispositivo móvil.';
+    };
+
+    const startScanMode = async () => {
+      tabScan.classList.add('is-active');
+      tabShow.classList.remove('is-active');
+      viewScan.style.display = 'flex';
+      viewShow.style.display = 'none';
+      statusEl.textContent = 'Abriendo cámara del móvil...';
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        statusEl.textContent = 'Cámara no disponible en este navegador. Puedes pegar el código abajo.';
+        return;
+      }
+
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        video.srcObject = activeStream;
+        await video.play();
+
+        const DetectorCtor = (window as unknown as {
+          BarcodeDetector?: new (opts: { formats: string[] }) => {
+            detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }).BarcodeDetector;
+
+        if (!DetectorCtor) {
+          statusEl.textContent = 'Cámara activa. Si no lee QR automáticamente, pega el código aquí abajo.';
+          return;
+        }
+
+        const detector = new DetectorCtor({ formats: ['qr_code'] });
+        statusEl.textContent = 'Apunta la cámara al código QR de la web...';
+
+        const tick = async () => {
+          if (!modal!.classList.contains('is-open') || !activeStream) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length > 0 && codes[0].rawValue) {
+              await processScannedQrValue(codes[0].rawValue, statusEl);
+              return;
+            }
+          } catch {}
+          scanRafId = window.requestAnimationFrame(() => { void tick(); });
+        };
+        scanRafId = window.requestAnimationFrame(() => { void tick(); });
+      } catch (err) {
+        statusEl.textContent = `No se pudo abrir la cámara: ${(err as Error).message}`;
+      }
+    };
+
+    closeBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+    tabShow.addEventListener('click', showQrMode);
+    tabScan.addEventListener('click', () => { void startScanMode(); });
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard?.writeText(payloadBox.textContent || '');
+        statusEl.textContent = 'Código QR copiado al portapapeles.';
+      } catch {
+        statusEl.textContent = 'Copia manualmente el texto mostrado.';
+      }
+    });
+    applyManualBtn.addEventListener('click', () => {
+      void processScannedQrValue(manualInput.value, statusEl);
+    });
+
+    (modal as unknown as { __openQrModal?: (mode?: 'show' | 'scan') => void }).__openQrModal = (mode = 'show') => {
+      modal!.classList.add('is-open');
+      if (mode === 'scan') {
+        void startScanMode();
+      } else {
+        showQrMode();
+      }
+    };
+
+    return modal;
+  };
+
+  const injectLinkOptionInSettings = () => {
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>('dialog, aside, nav, div, section')).filter((el) => {
+      if (el.id === 'pin-qr-link-modal') return false;
+      const txt = (el.textContent || '').toLowerCase();
+      const idClass = `${el.id} ${el.className}`.toLowerCase();
+      const visible = el.offsetParent !== null || (el instanceof HTMLDialogElement && el.open);
+      return visible && (
+        idClass.includes('menu') ||
+        idClass.includes('config') ||
+        idClass.includes('settings') ||
+        idClass.includes('drawer') ||
+        (txt.includes('dispositivos') && txt.includes('respaldo'))
+      );
+    });
+
+    for (const container of candidates) {
+      if (container.querySelector('#pin-qr-link-btn')) continue;
+      const btn = document.createElement('button');
+      btn.id = 'pin-qr-link-btn';
+      btn.type = 'button';
+      btn.className = 'pin-qr-menu-item';
+      btn.textContent = '📷 Vincular dispositivo (QR)';
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const modal = ensureQrModal() as unknown as { __openQrModal?: (mode?: 'show' | 'scan') => void };
+        const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent) || window.innerWidth <= 768;
+        modal.__openQrModal?.(isMobile ? 'scan' : 'show');
+      });
+      container.appendChild(btn);
+      break;
+    }
+  };
+
+  document.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    const btn = target.closest('button, a') as HTMLElement | null;
+    if (btn) {
+      const label = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+      const idClass = `${btn.id} ${btn.className}`.toLowerCase();
+      if (btn.id === 'btn-open-contacts-sidebar' || label.includes('contactos') || idClass.includes('contact')) {
+        openContactsView();
+      }
+      if (label.includes('menú') || label.includes('menu') || label.includes('config') || label.includes('ajustes') || idClass.includes('menu') || idClass.includes('config')) {
+        window.setTimeout(injectLinkOptionInSettings, 80);
+      }
+    }
+  }, { passive: true });
+})();
