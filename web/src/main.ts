@@ -5336,6 +5336,59 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 /* === MR GIL UNREAD RECENT CHATS HOOK === */
 (() => {
   const READ_SEQ_STORAGE_KEY = 'pin_mls_last_read_seq_v1';
+  const PIN_RE = /^[A-Z0-9-]{4,20}$/;
+
+  const isBadAliasOrPin = (val: string): boolean => {
+    const v = val.trim().toUpperCase();
+    if (!v || v.startsWith('_') || v.endsWith('_')) return true;
+    if (v.includes('PREFS') || v.includes('META') || v.includes('SYNC')) return true;
+    return false;
+  };
+
+  const normPin = (raw: string): string => raw.trim().toUpperCase();
+
+  const collectAliasMap = (): Record<string, string> => {
+    const map: Record<string, string> = {};
+
+    try {
+      const vContacts = (vault as unknown as { contacts?: Array<Record<string, unknown>> } | null)?.contacts;
+      if (Array.isArray(vContacts)) {
+        for (const c of vContacts) {
+          const pin = normPin(String(c?.pin ?? ''));
+          const alias = String(c?.alias_local ?? c?.alias ?? '').trim();
+          if (PIN_RE.test(pin) && alias && !isBadAliasOrPin(alias)) {
+            map[pin] = alias;
+          }
+        }
+      }
+    } catch {}
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i) || '';
+        const lk = key.toLowerCase();
+        if (!lk.includes('alias') && !lk.includes('contact')) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+              const p = normPin(k);
+              const a = typeof v === 'string'
+                ? v.trim()
+                : String((v as Record<string, unknown>)?.alias_local ?? (v as Record<string, unknown>)?.alias ?? '').trim();
+              if (PIN_RE.test(p) && a && !isBadAliasOrPin(a) && !map[p]) {
+                map[p] = a;
+              }
+            }
+          }
+        } catch {}
+      }
+    } catch {}
+
+    return map;
+  };
 
   const loadReadSeqMap = (): Record<string, number> => {
     try {
@@ -5375,6 +5428,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   const refreshUnreadChatCards = () => {
     if (!vault) return;
     const readMap = loadReadSeqMap();
+    const aliasMap = collectAliasMap();
     let mapChanged = false;
 
     if (activeGroupIdB64 && isChatCurrentlyOpen(activeGroupIdB64)) {
@@ -5397,7 +5451,6 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const incomingMsgs = grp.messages.filter((m) => !m.mine);
       const latestIncomingSeq = incomingMsgs.reduce((acc, m) => Math.max(acc, m.groupSeq || 0), 0);
 
-      // Si nunca se ha registrado estado previo, inicializar con lo que ya estaba al cargar para no marcar chats antiguos de golpe
       if (readMap[gid] === undefined) {
         readMap[gid] = latestIncomingSeq;
         mapChanged = true;
@@ -5412,7 +5465,27 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const hasUnread = !isOpen && latestIncomingSeq > (readMap[gid] ?? 0);
       card.classList.toggle('pin-chat-unread', hasUnread);
 
-      const titleEl = card.querySelector('.card-row strong');
+      const peerPinNorm = normPin(grp.peerPin || '');
+      const alias = aliasMap[peerPinNorm] || '';
+      const titleEl = card.querySelector('.card-row strong') as HTMLElement | null;
+
+      if (titleEl && alias && !isBadAliasOrPin(alias)) {
+        const existingPill = titleEl.querySelector('.pin-unread-pill')?.cloneNode(true) as HTMLElement | null;
+        titleEl.textContent = alias;
+        if (existingPill) {
+          titleEl.appendChild(existingPill);
+        }
+
+        let subPin = card.querySelector('.pin-unread-pin-sub') as HTMLElement | null;
+        if (!subPin) {
+          subPin = document.createElement('span');
+          subPin.className = 'pin-unread-pin-sub muted-small';
+          const cardRow = card.querySelector('.card-row');
+          cardRow?.insertAdjacentElement('afterend', subPin);
+        }
+        subPin.textContent = formatPin(grp.peerPin);
+      }
+
       if (titleEl) {
         let pill = titleEl.querySelector('.pin-unread-pill');
         if (hasUnread) {
