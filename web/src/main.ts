@@ -5993,7 +5993,6 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
             BarcodeDetector?: new (opts: { formats: string[] }) => {
               detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
             };
-  (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner = () => openQrModalDirect('scan', 'Vincular PC');
           }).BarcodeDetector;
 
           if (!DetectorCtor) {
@@ -6054,75 +6053,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     openQrModalDirect('scan', 'Vincular PC');
   };
 
-  const injectVincularPcInMenu = () => {
-    const containers = Array.from(document.querySelectorAll<HTMLElement>('dialog, aside, nav, section, div')).filter((el) => {
-      if (el.id === 'pin-qr-link-modal' || el.id === 'pin-contacts-popover') return false;
-      const isVisible = el.offsetParent !== null || (el instanceof HTMLDialogElement && el.open);
-      if (!isVisible) return false;
-      const idClass = `${el.id} ${el.className}`.toLowerCase();
-      const txt = (el.textContent || '').toLowerCase();
-      return (
-        idClass.includes('menu') ||
-        idClass.includes('drawer') ||
-        idClass.includes('settings') ||
-        idClass.includes('config') ||
-        (txt.includes('dispositivos') && (txt.includes('respaldo') || txt.includes('cerrar sesión')))
-      );
-    });
-
-    for (const container of containers) {
-      const legacyBtn = container.querySelector('#pin-qr-link-btn');
-      if (legacyBtn) legacyBtn.remove();
-
-      if (container.querySelector('#pin-menu-link-pc-btn')) continue;
-
-      const btn = document.createElement('button');
-      btn.id = 'pin-menu-link-pc-btn';
-      btn.type = 'button';
-      btn.className = 'pin-qr-menu-item';
-      btn.textContent = '📷 Vincular PC';
-      btn.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openQrModalDirect('scan', 'Vincular PC');
-      });
-
-      const refBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        /dispositivos|respaldo|cerrar sesión/i.test((b.textContent || '').trim())
-      );
-      if (refBtn && refBtn.parentElement === container) {
-        container.insertBefore(btn, refBtn);
-      } else {
-        container.appendChild(btn);
-      }
-      break;
-    }
-  };
-
   document.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement | null;
     const btn = target?.closest('button, a, [role="button"]') as HTMLElement | null;
     if (!btn) return;
 
     const label = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
-    const idClass = `${btn.id} ${btn.className}`.toLowerCase();
-
     if (label.includes('vincular a un pin existente') || label.includes('linkqr')) {
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation();
       openQrModalDirect(isMobileDevice() ? 'scan' : 'show');
-      return;
-    }
-
-    if (
-      label === 'menú' ||
-      label === 'menu' ||
-      label.endsWith(' menú') ||
-      label.endsWith(' menu') ||
-      idClass.includes('menu')
-    ) {
-      injectVincularPcInMenu(); window.setTimeout(injectVincularPcInMenu, 80); window.setTimeout(injectVincularPcInMenu, 260);
     }
   }, true);
 })();
