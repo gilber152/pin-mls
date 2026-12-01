@@ -4117,6 +4117,9 @@ function openSettingsMenuModal(): void {
   if (btnDevices.parentElement) {
     btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling);
   }
+  if (btnDevices.parentElement) {
+    btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling);
+  }
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
 
   const btnInfoPin = document.createElement('button');
