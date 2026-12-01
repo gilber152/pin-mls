@@ -4114,12 +4114,6 @@ function openSettingsMenuModal(): void {
       (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
     }
   });
-  if (btnDevices.parentElement) {
-    btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling);
-  }
-  if (btnDevices.parentElement) {
-    btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling);
-  }
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
 
   const btnInfoPin = document.createElement('button');
@@ -4141,6 +4135,7 @@ function openSettingsMenuModal(): void {
   closeBtn.addEventListener('click', () => overlay.remove());
 
   card.append(title, btnCloud, btnDevices, btnSafe, btnInfoPin, btnLogout, btnWipe, closeBtn);
+  card.append(btnLinkPc);
   overlay.appendChild(card);
   overlay.addEventListener('click', (ev) => {
     if (ev.target === overlay) overlay.remove();
@@ -6069,6 +6064,101 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       ev.stopPropagation();
       ev.stopImmediatePropagation();
       openQrModalDirect(isMobileDevice() ? 'scan' : 'show');
+    }
+  }, true);
+})();
+
+/* === MR GIL MOBILE MENU VINCULAR PC ENSURE === */
+(() => {
+  const ensureMobileMenuLinkBtn = () => {
+    const existingOverlay = document.getElementById('pin-settings-modal-overlay');
+    if (existingOverlay && !existingOverlay.querySelector('#pin-menu-link-pc-btn')) {
+      const devBtn = existingOverlay.querySelector('#btn-open-devices') as HTMLElement | null;
+      const host = devBtn?.parentElement || existingOverlay.querySelector('.modal-body, .card, div') || existingOverlay;
+      const btn = document.createElement('button');
+      btn.id = 'pin-menu-link-pc-btn';
+      btn.type = 'button';
+      btn.className = devBtn?.className || 'btn-secondary';
+      btn.style.cssText = 'display:block;width:100%;margin-top:8px;';
+      btn.textContent = '📷 Vincular PC';
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        existingOverlay.remove();
+        const openScanner = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
+        if (typeof openScanner === 'function') {
+          openScanner();
+        } else {
+          const m = document.getElementById('pin-qr-link-modal');
+          if (m) {
+            m.style.display = 'flex';
+            m.classList.add('is-open');
+          }
+          (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
+        }
+      });
+      if (devBtn && devBtn.parentElement === host) {
+        host.insertBefore(btn, devBtn.nextSibling);
+      } else {
+        host.appendChild(btn);
+      }
+    }
+
+    const candidates = Array.from(document.querySelectorAll<HTMLElement>('aside, nav, dialog[open], div')).filter((el) => {
+      if (el.id === 'pin-qr-link-modal' || el.id === 'pin-contacts-popover' || el.id === 'pin-contact-lp-menu') {
+        return false;
+      }
+      if (el.hidden || el.classList.contains('hidden')) return false;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 60) return false;
+      const t = (el.textContent || '').toLowerCase();
+      return t.includes('dispositivos') && (t.includes('apariencia') || t.includes('nube') || t.includes('respaldo') || t.includes('cerrar'));
+    });
+
+    candidates.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return (ra.width * ra.height) - (rb.width * rb.height);
+    });
+
+    const menuBox = candidates[0];
+    if (menuBox && !menuBox.querySelector('#pin-menu-link-pc-btn')) {
+      const btn = document.createElement('button');
+      btn.id = 'pin-menu-link-pc-btn';
+      btn.type = 'button';
+      btn.className = 'btn-secondary';
+      btn.style.cssText = 'display:block;width:100%;margin-top:8px;';
+      btn.textContent = '📷 Vincular PC';
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const openScanner = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
+        if (typeof openScanner === 'function') {
+          openScanner();
+        } else {
+          const m = document.getElementById('pin-qr-link-modal');
+          if (m) {
+            m.style.display = 'flex';
+            m.classList.add('is-open');
+          }
+          (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
+        }
+      });
+      menuBox.appendChild(btn);
+    }
+  };
+
+  document.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement | null)?.closest('button, a, [role="button"]') as HTMLElement | null;
+    if (!el) return;
+    const label = (el.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+    const idCls = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''}`.toLowerCase();
+    if (label.includes('menú') || label.includes('menu') || idCls.includes('menu') || idCls.includes('settings')) {
+      ensureMobileMenuLinkBtn();
+      window.setTimeout(ensureMobileMenuLinkBtn, 50);
+      window.setTimeout(ensureMobileMenuLinkBtn, 200);
     }
   }, true);
 })();
