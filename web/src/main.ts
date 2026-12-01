@@ -5687,3 +5687,35 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, true);
 })();
+
+/* === MR GIL AUTH TOKEN 429 COOLDOWN GUARD === */
+(() => {
+  const COOLDOWN_MS = 15000;
+  let rateLimitedUntil = 0;
+
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input?.url || '';
+
+    const isAuthTokenReq = urlStr.includes('/v1/auth/token');
+    const now = Date.now();
+
+    if (isAuthTokenReq && now < rateLimitedUntil) {
+      const waitSec = Math.max(1, Math.ceil((rateLimitedUntil - now) / 1000));
+      return new Response(
+        JSON.stringify({ error: 'AUTH_TOKEN_RATE_LIMITED', retryAfterSec: waitSec }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const res = await originalFetch(input, init);
+    if (isAuthTokenReq && res.status === 429) {
+      rateLimitedUntil = Date.now() + COOLDOWN_MS;
+    }
+    return res;
+  };
+})();
