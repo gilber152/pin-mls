@@ -5258,11 +5258,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
   const getDeletedSet = (): Set<string> => {
     try {
-      const raw = window.localStorage.getItem(DELETED_KEY);
-      if (!raw) return new Set<string>();
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) return new Set<string>();
-      return new Set<string>(arr.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean));
+      const rawDeleted = window.localStorage.getItem(DELETED_KEY);
+      if (!rawDeleted) return new Set<string>();
+      const parsed = JSON.parse(rawDeleted);
+      if (!Array.isArray(parsed)) return new Set<string>();
+      return new Set<string>(parsed.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean));
     } catch {
       return new Set<string>();
     }
@@ -5282,42 +5282,14 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     } catch {}
   };
 
-  const persistVaultNow = async () => {
+  const persistVaultAndRender = async () => {
     try {
-      if (typeof saveVault === 'function') {
-        const fn = saveVault as unknown as (v?: unknown) => Promise<unknown> | unknown;
-        try {
-          await fn(vault);
-        } catch {
-          await fn();
-        }
+      if (vault) {
+        await saveVault(vault);
       }
     } catch {}
-
     try {
-      if (vault && typeof vault === 'object') {
-        const vRec = vault as unknown as Record<string, unknown>;
-        for (const key of Object.keys(localStorage)) {
-          if (key.toLowerCase().includes('vault')) {
-            try {
-              const existingRaw = localStorage.getItem(key);
-              if (existingRaw) {
-                const parsed = JSON.parse(existingRaw);
-                if (parsed && typeof parsed === 'object' && Array.isArray((vRec as { contacts?: unknown[] }).contacts)) {
-                  (parsed as Record<string, unknown>).contacts = (vRec as { contacts: unknown[] }).contacts;
-                  localStorage.setItem(key, JSON.stringify(parsed));
-                }
-              }
-            } catch {}
-          }
-        }
-      }
-    } catch {}
-
-    try {
-      if (typeof renderAll === 'function') {
-        renderAll();
-      }
+      renderAll();
     } catch {}
   };
 
@@ -5328,20 +5300,25 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     pop.style.display = 'none';
   };
 
-  const getContactsList = (): Array<{ pin: string; alias: string; groupId?: string }> => {
+  const getContactsList = async (): Promise<Array<{ pin: string; alias: string; groupId?: string }>> => {
     const items: Array<{ pin: string; alias: string; groupId?: string }> = [];
     const seen = new Map<string, number>();
     const deleted = getDeletedSet();
+
+    let dbAliases: Record<string, string> = {};
+    try {
+      dbAliases = (await loadPinAliases()) || {};
+    } catch {}
 
     const addOrUpdate = (rawPin: unknown, rawAlias: unknown, groupId?: string) => {
       const pin = String(rawPin ?? '').trim().toUpperCase();
       if (!PIN_RE.test(pin) || deleted.has(pin)) return;
 
-      const aliasStr = String(rawAlias ?? '').trim();
-      const upperAlias = aliasStr.toUpperCase();
+      const candidateAlias = String(rawAlias ?? dbAliases[pin] ?? '').trim();
+      const upperAlias = candidateAlias.toUpperCase();
       const cleanAlias =
-        aliasStr && !upperAlias.startsWith('_') && !upperAlias.includes('PREFS')
-          ? aliasStr
+        candidateAlias && !upperAlias.startsWith('_') && !upperAlias.includes('PREFS')
+          ? candidateAlias
           : pin;
 
       const idx = seen.get(pin);
@@ -5360,19 +5337,18 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     };
 
     try {
-      const vContacts = (vault as unknown as { contacts?: Array<Record<string, unknown>> } | null)?.contacts;
-      if (Array.isArray(vContacts)) {
-        for (const c of vContacts) {
-          addOrUpdate(c?.pin, c?.alias_local ?? c?.alias ?? c?.name);
+      if (vault && Array.isArray(vault.contacts)) {
+        for (const c of vault.contacts) {
+          addOrUpdate(c?.pin, c?.alias_local ?? dbAliases[String(c?.pin ?? '').trim().toUpperCase()]);
         }
       }
     } catch {}
 
     try {
-      const groupsObj = (vault as unknown as { groups?: Record<string, { peerPin?: string; active?: boolean }> } | null)?.groups;
-      if (groupsObj && typeof groupsObj === 'object') {
-        for (const [gid, grp] of Object.entries(groupsObj)) {
-          addOrUpdate(grp?.peerPin, undefined, grp?.active !== false ? gid : undefined);
+      if (vault && vault.groups && typeof vault.groups === 'object') {
+        for (const [gid, grp] of Object.entries(vault.groups)) {
+          const p = String(grp?.peerPin ?? '').trim().toUpperCase();
+          addOrUpdate(p, dbAliases[p], grp?.active !== false ? gid : undefined);
         }
       }
     } catch {}
@@ -5398,11 +5374,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   };
 
-  const renderContactsList = (pop: HTMLElement) => {
+  const renderContactsList = async (pop: HTMLElement) => {
     const body = pop.querySelector('#pin-contacts-popover-body') as HTMLElement | null;
     if (!body) return;
 
-    const contacts = getContactsList();
+    const contacts = await getContactsList();
     if (contacts.length === 0) {
       body.innerHTML = '<div class="pin-contact-empty-msg">No hay contactos guardados todavía. Usa "Invitar por PIN" para agregar uno.</div>';
       return;
@@ -5434,9 +5410,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
   const openContactsPopover = () => {
     const pop = ensureContactsPopover();
-    renderContactsList(pop);
     pop.style.display = 'flex';
     pop.classList.add('is-open');
+    void renderContactsList(pop);
   };
 
   const ensureContactsPopover = (): HTMLElement => {
@@ -5537,70 +5513,32 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (!cleanPin || !cleanAlias) return;
 
     setDeletedPin(cleanPin, false);
+    await setPinAlias(cleanPin, cleanAlias);
 
-    try {
-      const vObj = vault as unknown as {
-        contacts?: Array<Record<string, unknown>>;
-        aliases?: Record<string, string>;
-      } | null;
-
-      if (vObj) {
-        if (!Array.isArray(vObj.contacts)) {
-          vObj.contacts = [];
-        }
-        const found = vObj.contacts.find((c) => String(c?.pin ?? '').trim().toUpperCase() === cleanPin);
-        if (found) {
-          found.pin = cleanPin;
-          found.alias_local = cleanAlias;
-          found.alias = cleanAlias;
-          found.name = cleanAlias;
-        } else {
-          vObj.contacts.push({
-            pin: cleanPin,
-            alias_local: cleanAlias,
-            alias: cleanAlias,
-            name: cleanAlias,
-          });
-        }
-
-        if (vObj.aliases && typeof vObj.aliases === 'object') {
-          vObj.aliases[cleanPin] = cleanAlias;
-        }
+    if (vault) {
+      if (!Array.isArray(vault.contacts)) {
+        vault.contacts = [];
       }
-    } catch {}
-
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i) || '';
-        if (k === DELETED_KEY) continue;
-        const lk = k.toLowerCase();
-        if (!lk.includes('alias') && !lk.includes('contact')) continue;
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const rec = parsed as Record<string, unknown>;
-            if (Object.prototype.hasOwnProperty.call(rec, cleanPin)) {
-              const curVal = rec[cleanPin];
-              if (typeof curVal === 'string') {
-                rec[cleanPin] = cleanAlias;
-              } else if (curVal && typeof curVal === 'object') {
-                (curVal as Record<string, unknown>).alias_local = cleanAlias;
-                (curVal as Record<string, unknown>).alias = cleanAlias;
-              }
-              localStorage.setItem(k, JSON.stringify(rec));
-            }
-          }
-        } catch {}
+      const existing = vault.contacts.find((c) => String(c.pin || '').trim().toUpperCase() === cleanPin);
+      if (existing) {
+        existing.alias_local = cleanAlias;
+        existing.updated_at = Math.floor(Date.now() / 1000);
+      } else {
+        vault.contacts.push({
+          pin: cleanPin,
+          pk_root_b64: '',
+          trust_state: 'tofu',
+          alias_local: cleanAlias,
+          updated_at: Math.floor(Date.now() / 1000),
+        });
       }
-    } catch {}
+    }
 
-    await persistVaultNow();
+    await persistVaultAndRender();
 
     const pop = document.getElementById('pin-contacts-popover');
     if (pop && pop.classList.contains('is-open')) {
-      renderContactsList(pop);
+      await renderContactsList(pop);
     }
   };
 
@@ -5609,49 +5547,17 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (!cleanPin) return;
 
     setDeletedPin(cleanPin, true);
+    await applySyncedPinAliases({}, [cleanPin]);
 
-    try {
-      const vObj = vault as unknown as {
-        contacts?: Array<Record<string, unknown>>;
-        aliases?: Record<string, string>;
-      } | null;
+    if (vault && Array.isArray(vault.contacts)) {
+      vault.contacts = vault.contacts.filter((c) => String(c.pin || '').trim().toUpperCase() !== cleanPin);
+    }
 
-      if (vObj) {
-        if (Array.isArray(vObj.contacts)) {
-          vObj.contacts = vObj.contacts.filter((c) => String(c?.pin ?? '').trim().toUpperCase() !== cleanPin);
-        }
-        if (vObj.aliases && typeof vObj.aliases === 'object') {
-          delete vObj.aliases[cleanPin];
-        }
-      }
-    } catch {}
-
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i) || '';
-        if (k === DELETED_KEY) continue;
-        const lk = k.toLowerCase();
-        if (!lk.includes('alias') && !lk.includes('contact')) continue;
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const rec = parsed as Record<string, unknown>;
-            if (Object.prototype.hasOwnProperty.call(rec, cleanPin)) {
-              delete rec[cleanPin];
-              localStorage.setItem(k, JSON.stringify(rec));
-            }
-          }
-        } catch {}
-      }
-    } catch {}
-
-    await persistVaultNow();
+    await persistVaultAndRender();
 
     const pop = document.getElementById('pin-contacts-popover');
     if (pop && pop.classList.contains('is-open')) {
-      renderContactsList(pop);
+      await renderContactsList(pop);
     }
   };
 
