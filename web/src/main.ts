@@ -6031,6 +6031,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (statusEl) statusEl.textContent = 'Escanea este código QR desde el móvil para vincular.';
   };
 
+  (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner = () => {
+    openQrModalDirect('scan', 'Vincular PC');
+  };
+
   const injectVincularPcInMenu = () => {
     const containers = Array.from(document.querySelectorAll<HTMLElement>('dialog, aside, nav, section, div')).filter((el) => {
       if (el.id === 'pin-qr-link-modal' || el.id === 'pin-contacts-popover') return false;
