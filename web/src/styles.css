@@ -4812,3 +4812,95 @@ body.pin-direct-chat-active #chat-active:not(.hidden) {
   font-size: 0.88rem;
   cursor: pointer;
 }
+
+/* === MR GIL CONTACTS POPOVER PANEL === */
+.pin-contacts-popover {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 72px;
+  max-width: 440px;
+  margin: 0 auto;
+  max-height: 62dvh;
+  overflow-y: auto;
+  z-index: 10020;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #3b82f6;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+}
+
+.pin-contacts-popover.is-open {
+  display: flex;
+}
+
+.pin-contacts-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #1e293b;
+}
+
+.pin-contacts-popover-head strong {
+  font-size: 0.95rem;
+  color: #ffffff;
+}
+
+.pin-contacts-popover-close {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.pin-contact-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1e293b;
+  border: 1px solid #334155;
+}
+
+.pin-contact-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pin-contact-item-name {
+  font-weight: 700;
+  color: #ffffff;
+  font-size: 0.9rem;
+}
+
+.pin-contact-item-pin {
+  font-size: 0.76rem;
+  color: #93c5fd;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pin-contact-item-open {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}

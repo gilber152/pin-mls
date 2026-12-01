@@ -5250,3 +5250,153 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, { passive: true });
 })();
+
+/* === MR GIL REAL CONTACTS POPOVER HOOK === */
+(() => {
+  const PIN_RE = /^[A-Z0-9-]{4,20}$/;
+
+  const getContactsList = (): Array<{ pin: string; alias: string; groupId?: string }> => {
+    const items: Array<{ pin: string; alias: string; groupId?: string }> = [];
+    const seen = new Set<string>();
+
+    try {
+      const vContacts = (vault as unknown as { contacts?: Array<Record<string, unknown>> } | null)?.contacts;
+      if (Array.isArray(vContacts)) {
+        for (const c of vContacts) {
+          const pin = String(c?.pin ?? '').trim().toUpperCase();
+          const alias = String(c?.alias_local ?? c?.alias ?? '').trim();
+          const upperAlias = alias.toUpperCase();
+          if (!PIN_RE.test(pin)) continue;
+          if (upperAlias.startsWith('_') || upperAlias.includes('PREFS')) continue;
+          if (!seen.has(pin)) {
+            seen.add(pin);
+            items.push({ pin, alias: alias || pin });
+          }
+        }
+      }
+    } catch {}
+
+    try {
+      const groupsObj = (vault as unknown as { groups?: Record<string, { peerPin?: string; active?: boolean }> } | null)?.groups;
+      if (groupsObj && typeof groupsObj === 'object') {
+        for (const [gid, grp] of Object.entries(groupsObj)) {
+          const pin = String(grp?.peerPin ?? '').trim().toUpperCase();
+          if (!PIN_RE.test(pin)) continue;
+          const existing = items.find((x) => x.pin === pin);
+          if (existing) {
+            if (!existing.groupId && grp?.active !== false) existing.groupId = gid;
+          } else if (!seen.has(pin)) {
+            seen.add(pin);
+            items.push({ pin, alias: pin, groupId: gid });
+          }
+        }
+      }
+    } catch {}
+
+    return items;
+  };
+
+  const openContactChat = (pin: string, groupId?: string) => {
+    const popover = document.getElementById('pin-contacts-popover');
+    popover?.classList.remove('is-open');
+
+    if (groupId) {
+      const card = document.querySelector<HTMLElement>(`#list-chats .list-card[data-group-id="${groupId}"]`);
+      if (card) {
+        card.click();
+        return;
+      }
+    }
+
+    const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+    if (inviteInput) {
+      inviteInput.value = pin;
+      inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  };
+
+  const ensureContactsPopover = (): HTMLElement => {
+    let pop = document.getElementById('pin-contacts-popover');
+    if (pop) return pop;
+
+    pop = document.createElement('div');
+    pop.id = 'pin-contacts-popover';
+    pop.className = 'pin-contacts-popover';
+    pop.innerHTML = `
+      <div class="pin-contacts-popover-head">
+        <strong>Contactos</strong>
+        <button type="button" class="pin-contacts-popover-close" id="pin-contacts-popover-close">✕ Cerrar</button>
+      </div>
+      <div id="pin-contacts-popover-body"></div>
+    `;
+    document.body.appendChild(pop);
+
+    pop.querySelector('#pin-contacts-popover-close')?.addEventListener('click', () => {
+      pop!.classList.remove('is-open');
+    });
+
+    return pop;
+  };
+
+  const toggleContactsPopover = () => {
+    const pop = ensureContactsPopover();
+    if (pop.classList.contains('is-open')) {
+      pop.classList.remove('is-open');
+      return;
+    }
+
+    const body = pop.querySelector('#pin-contacts-popover-body') as HTMLElement;
+    const contacts = getContactsList();
+
+    if (contacts.length === 0) {
+      body.innerHTML = '<div class="muted-small">No hay contactos guardados todavía. Usa "Invitar por PIN" para agregar uno.</div>';
+    } else {
+      body.innerHTML = contacts
+        .map(
+          (c) => `
+          <div class="pin-contact-item-card">
+            <div class="pin-contact-item-meta">
+              <span class="pin-contact-item-name">${c.alias.replace(/</g, '&lt;')}</span>
+              <span class="pin-contact-item-pin">${c.pin.replace(/</g, '&lt;')}</span>
+            </div>
+            <button type="button" class="pin-contact-item-open" data-pin="${c.pin}" data-gid="${c.groupId || ''}">Abrir chat</button>
+          </div>
+        `,
+        )
+        .join('');
+
+      body.querySelectorAll<HTMLButtonElement>('.pin-contact-item-open').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openContactChat(btn.dataset.pin || '', btn.dataset.gid || undefined);
+        });
+      });
+    }
+
+    pop.classList.add('is-open');
+  };
+
+  window.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    const btn = target.closest('button, a, [role="button"]') as HTMLElement | null;
+    if (btn) {
+      const idLower = (btn.id || '').toLowerCase();
+      const textLower = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+      if (
+        btn.id === 'btn-open-contacts-sidebar' ||
+        idLower.includes('contact') ||
+        textLower === 'contactos' ||
+        textLower.endsWith(' contactos')
+      ) {
+        toggleContactsPopover();
+        return;
+      }
+    }
+
+    const pop = document.getElementById('pin-contacts-popover');
+    if (pop?.classList.contains('is-open') && !pop.contains(target)) {
+      pop.classList.remove('is-open');
+    }
+  });
+})();
