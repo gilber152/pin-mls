@@ -4102,9 +4102,9 @@ function openSettingsMenuModal(): void {
     ev.preventDefault();
     ev.stopPropagation();
     overlay.remove();
-    const openFn = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
-    if (typeof openFn === 'function') {
-      openFn();
+    const openScanner = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
+    if (typeof openScanner === 'function') {
+      openScanner();
     } else {
       const m = document.getElementById('pin-qr-link-modal');
       if (m) {
@@ -4114,7 +4114,9 @@ function openSettingsMenuModal(): void {
       (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
     }
   });
-  if (btnDevices.parentElement) { btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling); }
+  if (btnDevices.parentElement) {
+    btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling);
+  }
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
 
   const btnInfoPin = document.createElement('button');
