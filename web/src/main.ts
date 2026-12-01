@@ -4097,7 +4097,6 @@ function openSettingsMenuModal(): void {
 
   const btnCloud = makeAction('☁️ Nube cifrada', 'btn-open-cloud-vault');
   const btnDevices = makeAction('📱 Dispositivos', 'btn-open-devices');
-  if (btnDevices.parentElement) { btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling); }
   const btnLinkPc = makeAction('📷 Vincular PC', 'pin-menu-link-pc-btn');
   btnLinkPc.addEventListener('click', (ev) => {
     ev.preventDefault();
@@ -4115,6 +4114,7 @@ function openSettingsMenuModal(): void {
       (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
     }
   });
+  if (btnDevices.parentElement) { btnDevices.parentElement.insertBefore(btnLinkPc, btnDevices.nextSibling); }
   const btnSafe = makeAction('🔐 Safe Backup', 'btn-open-safe');
 
   const btnInfoPin = document.createElement('button');
