@@ -5254,6 +5254,72 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 /* === MR GIL REAL CONTACTS POPOVER HOOK === */
 (() => {
   const PIN_RE = /^[A-Z0-9-]{4,20}$/;
+  const DELETED_KEY = 'pin_mls_deleted_contacts_v1';
+
+  const getDeletedSet = (): Set<string> => {
+    try {
+      const raw = window.localStorage.getItem(DELETED_KEY);
+      if (!raw) return new Set<string>();
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return new Set<string>();
+      return new Set<string>(arr.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean));
+    } catch {
+      return new Set<string>();
+    }
+  };
+
+  const setDeletedPin = (pin: string, deleted: boolean) => {
+    const cleanPin = pin.trim().toUpperCase();
+    if (!cleanPin) return;
+    const set = getDeletedSet();
+    if (deleted) {
+      set.add(cleanPin);
+    } else {
+      set.delete(cleanPin);
+    }
+    try {
+      window.localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(set)));
+    } catch {}
+  };
+
+  const persistVaultNow = async () => {
+    try {
+      if (typeof saveVault === 'function') {
+        const fn = saveVault as unknown as (v?: unknown) => Promise<unknown> | unknown;
+        try {
+          await fn(vault);
+        } catch {
+          await fn();
+        }
+      }
+    } catch {}
+
+    try {
+      if (vault && typeof vault === 'object') {
+        const vRec = vault as Record<string, unknown>;
+        for (const key of Object.keys(localStorage)) {
+          if (key.toLowerCase().includes('vault')) {
+            try {
+              const existingRaw = localStorage.getItem(key);
+              if (existingRaw) {
+                const parsed = JSON.parse(existingRaw);
+                if (parsed && typeof parsed === 'object' && Array.isArray((vRec as { contacts?: unknown[] }).contacts)) {
+                  (parsed as Record<string, unknown>).contacts = (vRec as { contacts: unknown[] }).contacts;
+                  localStorage.setItem(key, JSON.stringify(parsed));
+                }
+              }
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+
+    try {
+      if (typeof renderAll === 'function') {
+        renderAll();
+      }
+    } catch {}
+  };
 
   const closeContactsPopover = () => {
     const pop = document.getElementById('pin-contacts-popover');
@@ -5262,20 +5328,15 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     pop.style.display = 'none';
   };
 
-  const openContactsPopover = () => {
-    const pop = ensureContactsPopover();
-    renderContactsList(pop);
-    pop.style.display = 'flex';
-    pop.classList.add('is-open');
-  };
-
   const getContactsList = (): Array<{ pin: string; alias: string; groupId?: string }> => {
     const items: Array<{ pin: string; alias: string; groupId?: string }> = [];
     const seen = new Map<string, number>();
+    const deleted = getDeletedSet();
 
     const addOrUpdate = (rawPin: unknown, rawAlias: unknown, groupId?: string) => {
       const pin = String(rawPin ?? '').trim().toUpperCase();
-      if (!PIN_RE.test(pin)) return;
+      if (!PIN_RE.test(pin) || deleted.has(pin)) return;
+
       const aliasStr = String(rawAlias ?? '').trim();
       const upperAlias = aliasStr.toUpperCase();
       const cleanAlias =
@@ -5351,12 +5412,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       .map((c) => {
         const safeAlias = c.alias.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const safePin = c.pin.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const showPinSub = c.alias.toUpperCase() !== c.pin.toUpperCase();
         return `
-          <div class="pin-contact-item-card">
+          <div class="pin-contact-item-card" data-contact-pin="${safePin}" data-contact-alias="${safeAlias}">
             <div class="pin-contact-item-meta">
               <span class="pin-contact-item-name">${safeAlias}</span>
-              ${showPinSub ? `<span class="pin-contact-item-pin">${safePin}</span>` : `<span class="pin-contact-item-pin">PIN: ${safePin}</span>`}
+              <span class="pin-contact-item-pin">PIN: ${safePin}</span>
             </div>
             <button type="button" class="pin-contact-item-open" data-pin="${safePin}" data-gid="${c.groupId || ''}">Abrir chat</button>
           </div>
@@ -5370,6 +5430,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         openContactChat(btn.dataset.pin || '', btn.dataset.gid || undefined);
       });
     });
+  };
+
+  const openContactsPopover = () => {
+    const pop = ensureContactsPopover();
+    renderContactsList(pop);
+    pop.style.display = 'flex';
+    pop.classList.add('is-open');
   };
 
   const ensureContactsPopover = (): HTMLElement => {
@@ -5402,6 +5469,15 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   document.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    const inviteBtn = target.closest('button') as HTMLButtonElement | null;
+    if (inviteBtn && /invitar/i.test((inviteBtn.textContent || '').trim())) {
+      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+      const typedPin = (inviteInput?.value || '').trim().toUpperCase();
+      if (typedPin) {
+        setDeletedPin(typedPin, false);
+      }
+    }
 
     if (target.id === 'pin-contacts-popover-close' || target.closest('#pin-contacts-popover-close')) {
       ev.preventDefault();
@@ -5439,11 +5515,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       closeContactsPopover();
     }
   }, true);
-})();
 
-/* === MR GIL CONTACT NAME LONG-PRESS HOOK === */
-(() => {
-  const LONG_PRESS_MS = 520;
+  // --- Menu al mantener presionado el nombre del contacto ---
+  const LONG_PRESS_MS = 480;
   let pressTimer: number | null = null;
   let suppressNextClick = false;
 
@@ -5457,36 +5531,40 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   };
 
-  const persistVaultSafely = async () => {
-    try {
-      if (vault && typeof saveVault === 'function') {
-        await saveVault(vault);
-      }
-    } catch {}
-    try {
-      if (typeof renderAll === 'function') {
-        renderAll();
-      }
-    } catch {}
-  };
-
-  const editContactAlias = async (pin: string, currentAlias: string) => {
+  const applyEditedAlias = async (pin: string, nextAlias: string) => {
     const cleanPin = pin.trim().toUpperCase();
-    if (!cleanPin) return;
-    const nextAliasRaw = window.prompt(`Editar alias para ${cleanPin}:`, currentAlias || cleanPin);
-    if (nextAliasRaw === null) return;
-    const nextAlias = nextAliasRaw.trim();
-    if (!nextAlias) return;
+    const cleanAlias = nextAlias.trim();
+    if (!cleanPin || !cleanAlias) return;
+
+    setDeletedPin(cleanPin, false);
 
     try {
-      const vObj = vault as unknown as { contacts?: Array<Record<string, unknown>> } | null;
-      if (vObj && Array.isArray(vObj.contacts)) {
+      const vObj = vault as unknown as {
+        contacts?: Array<Record<string, unknown>>;
+        aliases?: Record<string, string>;
+      } | null;
+
+      if (vObj) {
+        if (!Array.isArray(vObj.contacts)) {
+          vObj.contacts = [];
+        }
         const found = vObj.contacts.find((c) => String(c?.pin ?? '').trim().toUpperCase() === cleanPin);
         if (found) {
-          found.alias_local = nextAlias;
-          found.alias = nextAlias;
+          found.pin = cleanPin;
+          found.alias_local = cleanAlias;
+          found.alias = cleanAlias;
+          found.name = cleanAlias;
         } else {
-          vObj.contacts.push({ pin: cleanPin, alias_local: nextAlias, alias: nextAlias });
+          vObj.contacts.push({
+            pin: cleanPin,
+            alias_local: cleanAlias,
+            alias: cleanAlias,
+            name: cleanAlias,
+          });
+        }
+
+        if (vObj.aliases && typeof vObj.aliases === 'object') {
+          vObj.aliases[cleanPin] = cleanAlias;
         }
       }
     } catch {}
@@ -5494,6 +5572,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i) || '';
+        if (k === DELETED_KEY) continue;
         const lk = k.toLowerCase();
         if (!lk.includes('alias') && !lk.includes('contact')) continue;
         const raw = localStorage.getItem(k);
@@ -5505,10 +5584,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
             if (Object.prototype.hasOwnProperty.call(rec, cleanPin)) {
               const curVal = rec[cleanPin];
               if (typeof curVal === 'string') {
-                rec[cleanPin] = nextAlias;
+                rec[cleanPin] = cleanAlias;
               } else if (curVal && typeof curVal === 'object') {
-                (curVal as Record<string, unknown>).alias_local = nextAlias;
-                (curVal as Record<string, unknown>).alias = nextAlias;
+                (curVal as Record<string, unknown>).alias_local = cleanAlias;
+                (curVal as Record<string, unknown>).alias = cleanAlias;
               }
               localStorage.setItem(k, JSON.stringify(rec));
             }
@@ -5517,32 +5596,40 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    await persistVaultSafely();
+    await persistVaultNow();
+
     const pop = document.getElementById('pin-contacts-popover');
     if (pop && pop.classList.contains('is-open')) {
-      pop.classList.remove('is-open');
-      pop.style.display = 'none';
-      const btn = document.getElementById('btn-open-contacts-sidebar');
-      btn?.click();
+      renderContactsList(pop);
     }
   };
 
-  const deleteContactByPin = async (pin: string, alias: string) => {
+  const applyDeleteContact = async (pin: string) => {
     const cleanPin = pin.trim().toUpperCase();
     if (!cleanPin) return;
-    const ok = window.confirm(`¿Eliminar contacto "${alias || cleanPin}" (${cleanPin})?`);
-    if (!ok) return;
+
+    setDeletedPin(cleanPin, true);
 
     try {
-      const vObj = vault as unknown as { contacts?: Array<Record<string, unknown>> } | null;
-      if (vObj && Array.isArray(vObj.contacts)) {
-        vObj.contacts = vObj.contacts.filter((c) => String(c?.pin ?? '').trim().toUpperCase() !== cleanPin);
+      const vObj = vault as unknown as {
+        contacts?: Array<Record<string, unknown>>;
+        aliases?: Record<string, string>;
+      } | null;
+
+      if (vObj) {
+        if (Array.isArray(vObj.contacts)) {
+          vObj.contacts = vObj.contacts.filter((c) => String(c?.pin ?? '').trim().toUpperCase() !== cleanPin);
+        }
+        if (vObj.aliases && typeof vObj.aliases === 'object') {
+          delete vObj.aliases[cleanPin];
+        }
       }
     } catch {}
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i) || '';
+        if (k === DELETED_KEY) continue;
         const lk = k.toLowerCase();
         if (!lk.includes('alias') && !lk.includes('contact')) continue;
         const raw = localStorage.getItem(k);
@@ -5560,13 +5647,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    await persistVaultSafely();
+    await persistVaultNow();
+
     const pop = document.getElementById('pin-contacts-popover');
     if (pop && pop.classList.contains('is-open')) {
-      pop.classList.remove('is-open');
-      pop.style.display = 'none';
-      const btn = document.getElementById('btn-open-contacts-sidebar');
-      btn?.click();
+      renderContactsList(pop);
     }
   };
 
@@ -5590,7 +5675,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const pin = menu!.getAttribute('data-pin') || '';
       const alias = menu!.getAttribute('data-alias') || '';
       closeLongPressMenu();
-      void editContactAlias(pin, alias);
+      const entered = window.prompt(`Nuevo alias para ${pin}:`, alias || pin);
+      if (entered !== null && entered.trim()) {
+        void applyEditedAlias(pin, entered.trim());
+      }
     });
 
     menu.querySelector('#pin-contact-lp-delete')?.addEventListener('click', (ev) => {
@@ -5599,7 +5687,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const pin = menu!.getAttribute('data-pin') || '';
       const alias = menu!.getAttribute('data-alias') || '';
       closeLongPressMenu();
-      void deleteContactByPin(pin, alias);
+      const confirmed = window.confirm(`¿Eliminar definitivamente el contacto "${alias || pin}" (${pin})?`);
+      if (confirmed) {
+        void applyDeleteContact(pin);
+      }
     });
 
     return menu;
@@ -5607,12 +5698,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
   const openLongPressMenuAt = (nameEl: HTMLElement, clientX?: number, clientY?: number) => {
     const card = nameEl.closest('.pin-contact-item-card') as HTMLElement | null;
-    const openBtn = card?.querySelector('.pin-contact-item-open') as HTMLElement | null;
-    const pin = (openBtn?.dataset.pin || card?.querySelector('.pin-contact-item-pin')?.textContent || '')
-      .replace(/^PIN:s*/i, '')
+    const pin = (card?.getAttribute('data-contact-pin') || '')
       .trim()
       .toUpperCase();
-    const alias = (nameEl.textContent || pin).trim();
+    const alias = (card?.getAttribute('data-contact-alias') || nameEl.textContent || pin).trim();
     if (!pin) return;
 
     const menu = ensureLongPressMenu();
