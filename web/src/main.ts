@@ -5296,7 +5296,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
     try {
       if (vault && typeof vault === 'object') {
-        const vRec = vault as Record<string, unknown>;
+        const vRec = vault as unknown as Record<string, unknown>;
         for (const key of Object.keys(localStorage)) {
           if (key.toLowerCase().includes('vault')) {
             try {
