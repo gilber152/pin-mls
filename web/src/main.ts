@@ -5288,3 +5288,47 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   });
 })();
+
+/* === MR GIL HIDE TOP CONTACTS HOOK === */
+(() => {
+  const hideOnlyTopContactsButtons = () => {
+    const bottomBtn = document.getElementById('btn-open-contacts-sidebar');
+    if (bottomBtn) {
+      bottomBtn.style.removeProperty('display');
+    }
+
+    const topContainers = document.querySelectorAll<HTMLElement>(
+      'header, .topbar, .top-bar, .navbar, nav, #pin-step1-toolbar, .pin-step1-toolbar'
+    );
+
+    topContainers.forEach((container) => {
+      if (container.contains(bottomBtn)) return;
+      container.querySelectorAll<HTMLElement>('button, a[role="button"]').forEach((el) => {
+        if (el.id === 'btn-open-contacts-sidebar') return;
+        if (el.closest('#pin-contacts-anchor') || el.closest('#pin-contacts-dropdown-panel')) return;
+        const label = (el.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+        const idOrClass = `${el.id} ${el.className}`.toLowerCase();
+        if (
+          label === 'contactos' ||
+          label === '👥 contactos' ||
+          label.startsWith('contactos ') ||
+          idOrClass.includes('contact')
+        ) {
+          el.setAttribute('data-top-contacts-btn', '1');
+          el.style.setProperty('display', 'none', 'important');
+        }
+      });
+    });
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', hideOnlyTopContactsButtons, { once: true });
+  } else {
+    hideOnlyTopContactsButtons();
+  }
+
+  const mo = new MutationObserver(() => {
+    hideOnlyTopContactsButtons();
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+})();

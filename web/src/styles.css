@@ -4434,3 +4434,23 @@ body.pin-direct-chat-active .pin-chat-hidden-prev {
 .pin-contact-menu-btn--delete:hover {
   background: #b91c1c;
 }
+
+/* === MR GIL HIDE TOP CONTACTS BUTTON ONLY === */
+header button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+.topbar button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+.top-bar button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+.navbar button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+nav button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+#pin-step1-toolbar button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+.pin-step1-toolbar button[id*="contact" i]:not(#btn-open-contacts-sidebar),
+#pin-btn-contacts,
+#btn-contacts,
+#btn-header-contacts,
+[data-top-contacts-btn="1"] {
+  display: none !important;
+}
+
+#btn-open-contacts-sidebar,
+#pin-contacts-anchor > #btn-open-contacts-sidebar {
+  display: inline-flex !important;
+}
