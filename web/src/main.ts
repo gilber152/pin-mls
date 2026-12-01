@@ -5719,3 +5719,49 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     return res;
   };
 })();
+
+/* === MR GIL LINKQR BUTTON PC-QR / MOBILE-SCAN HOOK === */
+(() => {
+  const isMobileDevice = (): boolean => {
+    const ua = navigator.userAgent || '';
+    const mobileUa = /android|iphone|ipad|ipod|mobile|windows phone/i.test(ua);
+    const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return mobileUa || (coarsePointer && window.innerWidth <= 900) || window.innerWidth <= 640;
+  };
+
+  const openQrForLinkPin = () => {
+    const modalEl = document.getElementById('pin-qr-link-modal') as
+      | (HTMLElement & { __openQrModal?: (mode?: 'show' | 'scan') => void })
+      | null;
+
+    if (modalEl && typeof modalEl.__openQrModal === 'function') {
+      modalEl.__openQrModal(isMobileDevice() ? 'scan' : 'show');
+      return;
+    }
+
+    const menuTrigger = document.getElementById('pin-qr-link-btn') as HTMLButtonElement | null;
+    if (menuTrigger) {
+      menuTrigger.click();
+      window.setTimeout(() => {
+        const m = document.getElementById('pin-qr-link-modal') as
+          | (HTMLElement & { __openQrModal?: (mode?: 'show' | 'scan') => void })
+          | null;
+        m?.__openQrModal?.(isMobileDevice() ? 'scan' : 'show');
+      }, 60);
+    }
+  };
+
+  document.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const btn = target?.closest('button, a, [role="button"]') as HTMLElement | null;
+    if (!btn) return;
+
+    const label = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+    if (label.includes('vincular a un pin existente') || label.includes('linkqr')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      openQrForLinkPin();
+    }
+  }, true);
+})();
