@@ -5529,3 +5529,57 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     refreshUnreadChatCards();
   }
 })();
+
+/* === MR GIL ENTER CONVERSATION HOOK === */
+(() => {
+  const enterChatCleanView = () => {
+    document.body.classList.add('pin-direct-chat-active');
+    document.getElementById('pin-contacts-dropdown-panel')?.classList.remove('is-open');
+    const chatEl = document.getElementById('chat-active');
+    if (chatEl) {
+      chatEl.classList.remove('hidden');
+      chatEl.hidden = false;
+    }
+  };
+
+  const exitChatCleanView = () => {
+    document.body.classList.remove('pin-direct-chat-active');
+    document.querySelectorAll('.pin-chat-hidden-prev').forEach((el) => {
+      el.classList.remove('pin-chat-hidden-prev');
+    });
+  };
+
+  document.addEventListener('click', (ev) => {
+    const t = ev.target as HTMLElement | null;
+    if (!t) return;
+
+    if (t.closest('#list-chats .list-card')) {
+      enterChatCleanView();
+      return;
+    }
+
+    const btn = t.closest('button') as HTMLElement | null;
+    if (btn && /abrir chat/i.test((btn.textContent || '').trim())) {
+      window.setTimeout(() => {
+        const chatEl = document.getElementById('chat-active');
+        if (chatEl && !chatEl.classList.contains('hidden')) {
+          enterChatCleanView();
+        }
+      }, 60);
+      return;
+    }
+
+    if (
+      document.body.classList.contains('pin-direct-chat-active') &&
+      t.closest('#chat-active button, [id*="back" i], [class*="back" i]')
+    ) {
+      exitChatCleanView();
+    }
+  }, true);
+
+  window.addEventListener('popstate', () => {
+    if (document.body.classList.contains('pin-direct-chat-active')) {
+      exitChatCleanView();
+    }
+  });
+})();

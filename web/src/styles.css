@@ -4498,3 +4498,33 @@ nav button[id*="contact" i]:not(#btn-open-contacts-sidebar),
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   margin-top: 1px;
 }
+
+/* === MR GIL ENTER CONVERSATION CLEAN VIEW === */
+body.pin-direct-chat-active #pin-contacts-dropdown-panel,
+body.pin-direct-chat-active #pin-contacts-anchor,
+body.pin-direct-chat-active #pin-step1-toolbar,
+body.pin-direct-chat-active #chat-empty,
+body.pin-direct-chat-active aside.sidebar,
+body.pin-direct-chat-active .sidebar,
+body.pin-direct-chat-active .pin-chat-hidden-prev {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.pin-direct-chat-active #chat-active:not(.hidden) {
+  display: flex !important;
+  flex-direction: column !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: 100vw !important;
+  max-height: 100dvh !important;
+  background: var(--bg-chat, var(--bg, #0b1220)) !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  z-index: 9999 !important;
+}
