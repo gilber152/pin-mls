@@ -5332,3 +5332,127 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   });
   mo.observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+/* === MR GIL UNREAD RECENT CHATS HOOK === */
+(() => {
+  const READ_SEQ_STORAGE_KEY = 'pin_mls_last_read_seq_v1';
+
+  const loadReadSeqMap = (): Record<string, number> => {
+    try {
+      const raw = window.localStorage.getItem(READ_SEQ_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const saveReadSeqMap = (map: Record<string, number>) => {
+    try {
+      window.localStorage.setItem(READ_SEQ_STORAGE_KEY, JSON.stringify(map));
+    } catch {}
+  };
+
+  const isChatCurrentlyOpen = (groupId: string): boolean => {
+    const chatEl = document.getElementById('chat-active');
+    if (!chatEl || chatEl.classList.contains('hidden')) return false;
+    return activeGroupIdB64 === groupId;
+  };
+
+  const markGroupReadSeq = (groupId: string) => {
+    if (!vault || !groupId) return;
+    const grp = vault.groups[groupId];
+    if (!grp) return;
+    const maxSeq = grp.messages.reduce((acc, m) => Math.max(acc, m.groupSeq || 0), 0);
+    const map = loadReadSeqMap();
+    if ((map[groupId] ?? 0) < maxSeq) {
+      map[groupId] = maxSeq;
+      saveReadSeqMap(map);
+    }
+  };
+
+  const refreshUnreadChatCards = () => {
+    if (!vault) return;
+    const readMap = loadReadSeqMap();
+    let mapChanged = false;
+
+    if (activeGroupIdB64 && isChatCurrentlyOpen(activeGroupIdB64)) {
+      const activeGrp = vault.groups[activeGroupIdB64];
+      if (activeGrp) {
+        const maxSeq = activeGrp.messages.reduce((acc, m) => Math.max(acc, m.groupSeq || 0), 0);
+        if ((readMap[activeGroupIdB64] ?? 0) < maxSeq) {
+          readMap[activeGroupIdB64] = maxSeq;
+          mapChanged = true;
+        }
+      }
+    }
+
+    const cards = document.querySelectorAll<HTMLElement>('#list-chats .list-card');
+    cards.forEach((card) => {
+      const gid = card.dataset.groupId || '';
+      if (!gid || !vault?.groups[gid]) return;
+      const grp = vault.groups[gid];
+
+      const incomingMsgs = grp.messages.filter((m) => !m.mine);
+      const latestIncomingSeq = incomingMsgs.reduce((acc, m) => Math.max(acc, m.groupSeq || 0), 0);
+
+      // Si nunca se ha registrado estado previo, inicializar con lo que ya estaba al cargar para no marcar chats antiguos de golpe
+      if (readMap[gid] === undefined) {
+        readMap[gid] = latestIncomingSeq;
+        mapChanged = true;
+      }
+
+      const isOpen = isChatCurrentlyOpen(gid);
+      if (isOpen && latestIncomingSeq > (readMap[gid] ?? 0)) {
+        readMap[gid] = latestIncomingSeq;
+        mapChanged = true;
+      }
+
+      const hasUnread = !isOpen && latestIncomingSeq > (readMap[gid] ?? 0);
+      card.classList.toggle('pin-chat-unread', hasUnread);
+
+      const titleEl = card.querySelector('.card-row strong');
+      if (titleEl) {
+        let pill = titleEl.querySelector('.pin-unread-pill');
+        if (hasUnread) {
+          if (!pill) {
+            pill = document.createElement('span');
+            pill.className = 'pin-unread-pill';
+            pill.textContent = 'Nuevo';
+            titleEl.appendChild(pill);
+          }
+        } else if (pill) {
+          pill.remove();
+        }
+      }
+    });
+
+    if (mapChanged) {
+      saveReadSeqMap(readMap);
+    }
+  };
+
+  document.addEventListener('click', (ev) => {
+    const t = ev.target as HTMLElement | null;
+    const card = t?.closest('#list-chats .list-card') as HTMLElement | null;
+    if (card?.dataset.groupId) {
+      markGroupReadSeq(card.dataset.groupId);
+      card.classList.remove('pin-chat-unread');
+      card.querySelector('.pin-unread-pill')?.remove();
+    }
+  }, true);
+
+  const listChatsEl = document.getElementById('list-chats');
+  if (listChatsEl) {
+    const mo = new MutationObserver(() => refreshUnreadChatCards());
+    mo.observe(listChatsEl, { childList: true, subtree: true });
+  }
+
+  window.setInterval(refreshUnreadChatCards, 900);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refreshUnreadChatCards, { once: true });
+  } else {
+    refreshUnreadChatCards();
+  }
+})();
