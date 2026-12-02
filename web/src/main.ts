@@ -6073,10 +6073,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     btn.id = 'pin-menu-link-pc-btn';
     btn.type = 'button';
     btn.className = className || 'btn-secondary';
-    btn.style.display = 'block';
-    btn.style.width = '100%';
-    btn.style.marginTop = '8px';
-    btn.textContent = '📷 Vincular PC';
+        btn.textContent = '📷 Vincular PC';
     btn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
