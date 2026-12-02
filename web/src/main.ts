@@ -5747,8 +5747,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     source: 'pc' | 'mobile';
     target: 'mobile' | 'pc';
     pin: string;
-    phrase?: string;
-    uri?: string;
+    phrase: string;
+    uri: string;
     sessionId: string;
     nonce: string;
     ts: number;
@@ -5783,7 +5783,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const vPin = (vault as unknown as { pin?: string } | null)?.pin;
       if (vPin && vPin.trim()) return vPin.trim().toUpperCase();
     } catch {}
-    return 'SIN-PIN';
+    return '';
   };
 
   const buildLinkCallPayload = (source: 'pc' | 'mobile' = 'pc'): LinkPairPayload => {
@@ -5791,6 +5791,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const rand = () => Math.random().toString(36).slice(2, 8).toUpperCase();
     const sessionId = `PAIR-${rand()}-${rand()}`;
     const pin = getCurrentPinValue();
+    const uri = `pinapp://v1/link?session=${encodeURIComponent(sessionId)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`;
     return {
       app: 'pin-mls-pair-v1',
       v: 1,
@@ -5799,7 +5800,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       target,
       pin,
       phrase: sessionId,
-      uri: `pinapp://v1/link?session=${encodeURIComponent(sessionId)}&pin=${encodeURIComponent(pin)}`,
+      uri,
       sessionId,
       nonce: `${rand()}${rand()}`,
       ts: Date.now(),
@@ -5826,7 +5827,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           target: parsed.target === 'pc' ? 'pc' : 'mobile',
           pin,
           phrase: String(parsed.phrase || sid),
-          uri: String(parsed.uri || `pinapp://v1/link?session=${encodeURIComponent(sid)}&pin=${encodeURIComponent(pin)}`),
+          uri: String(parsed.uri || `pinapp://v1/link?session=${encodeURIComponent(sid)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`),
           sessionId: sid,
           nonce: String(parsed.nonce || Math.random().toString(36).slice(2, 10).toUpperCase()),
           ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
@@ -5834,10 +5835,19 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    const pinMatch = trimmed.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i) || trimmed.match(/[A-Z0-9]{6,12}/i);
-    if (trimmed.toLowerCase().includes('pinapp://') || trimmed.toLowerCase().includes('pair') || pinMatch) {
-      const sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
-      const pin = pinMatch ? pinMatch[0].toUpperCase() : getCurrentPinValue();
+    if (trimmed.toLowerCase().startsWith('pinapp://')) {
+      let pin = getCurrentPinValue();
+      let sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
+      try {
+        const qIdx = trimmed.indexOf('?');
+        if (qIdx !== -1) {
+          const params = new URLSearchParams(trimmed.slice(qIdx + 1));
+          const pParam = params.get('pin');
+          const sParam = params.get('session') || params.get('phrase');
+          if (pParam) pin = pParam.trim().toUpperCase();
+          if (sParam) sid = sParam.trim().toUpperCase();
+        }
+      } catch {}
       return {
         app: 'pin-mls-pair-v1',
         v: 1,
@@ -5846,9 +5856,26 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         target: 'mobile',
         pin,
         phrase: sid,
-        uri: trimmed.toLowerCase().startsWith('pinapp://')
-          ? trimmed
-          : `pinapp://v1/link?session=${encodeURIComponent(sid)}&pin=${encodeURIComponent(pin)}`,
+        uri: trimmed,
+        sessionId: sid,
+        nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
+        ts: Date.now(),
+      };
+    }
+
+    const pinMatch = trimmed.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i);
+    if (pinMatch) {
+      const pin = pinMatch[0].toUpperCase();
+      const sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
+      return {
+        app: 'pin-mls-pair-v1',
+        v: 1,
+        action: 'pair_devices',
+        source: 'pc',
+        target: 'mobile',
+        pin,
+        phrase: sid,
+        uri: `pinapp://v1/link?session=${encodeURIComponent(sid)}&pin=${encodeURIComponent(pin)}`,
         sessionId: sid,
         nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
         ts: Date.now(),
@@ -5940,47 +5967,59 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   };
 
-  const executeDeviceLinking = async (pairCall: LinkPairPayload, statusEl: HTMLElement | null): Promise<boolean> => {
-    // Si existe sesión activa en vault y API de autorización de vinculación, intentar autorizar en backend
+  const executeDeviceLinking = async (pairCall: LinkPairPayload, statusEl: HTMLElement | null): Promise<string> => {
+    let authorizedBackend = false;
+
     try {
       const apiObj = (typeof api !== 'undefined' ? api : null) as
-        | { authorizeAndUploadLinkSession?: (v: unknown, phrase: string, uri: string, onProg?: (m: string) => void) => Promise<unknown> }
+        | {
+            authorizeAndUploadLinkSession?: (
+              v: unknown,
+              phrase: string,
+              uri: string,
+              onProg?: (m: string) => void
+            ) => Promise<unknown>;
+          }
         | null;
-      if (vault && apiObj && typeof apiObj.authorizeAndUploadLinkSession === 'function' && pairCall.phrase && pairCall.uri) {
-        if (statusEl) statusEl.textContent = 'Autorizando sesión de vinculación en el servidor...';
+
+      if (vault && apiObj && typeof apiObj.authorizeAndUploadLinkSession === 'function') {
+        if (statusEl) statusEl.textContent = 'Autorizando vinculación de dispositivos con el servidor...';
         await apiObj.authorizeAndUploadLinkSession(vault, pairCall.phrase, pairCall.uri, (msg) => {
           if (statusEl) statusEl.textContent = msg;
         });
+        authorizedBackend = true;
       }
     } catch (authErr) {
       if (statusEl) {
-        statusEl.textContent = `Aviso de autorización: ${(authErr as Error).message}. Aplicando vinculación local...`;
+        statusEl.textContent = `No se pudo autorizar en servidor (${(authErr as Error).message}). Guardando enlace local...`;
       }
     }
 
-    // Registrar o actualizar el PIN en la bóveda si no está vacío
     try {
-      if (vault && pairCall.pin && pairCall.pin !== 'SIN-PIN' && pairCall.pin !== vault.pin) {
-        if (!Array.isArray(vault.contacts)) {
-          vault.contacts = [];
+      window.localStorage.setItem('pin_mls_last_linked_pair_v1', JSON.stringify(pairCall));
+    } catch {}
+
+    try {
+      if (vault) {
+        if (pairCall.pin && pairCall.pin !== vault.pin) {
+          if (!Array.isArray(vault.contacts)) {
+            vault.contacts = [];
+          }
+          const exists = vault.contacts.some((c) => String(c.pin || '').trim().toUpperCase() === pairCall.pin);
+          if (!exists) {
+            vault.contacts.push({
+              pin: pairCall.pin,
+              pk_root_b64: '',
+              trust_state: 'tofu',
+              alias_local: null,
+              updated_at: Math.floor(Date.now() / 1000),
+            });
+          }
         }
-        const exists = vault.contacts.some((c) => String(c.pin || '').trim().toUpperCase() === pairCall.pin);
-        if (!exists) {
-          vault.contacts.push({
-            pin: pairCall.pin,
-            pk_root_b64: '',
-            trust_state: 'tofu',
-            alias_local: null,
-            updated_at: Math.floor(Date.now() / 1000),
-          });
-        }
-        await saveVault(vault);
-      } else if (vault) {
         await saveVault(vault);
       }
     } catch {}
 
-    // Disparar evento de vinculación y sincronizar estado y WebSocket
     try {
       window.dispatchEvent(new CustomEvent('pin:device-link-request', { detail: pairCall }));
     } catch {}
@@ -6006,7 +6045,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    return true;
+    if (authorizedBackend) {
+      return `Vinculación autorizada y sincronizada (${pairCall.sessionId})`;
+    }
+    if (pairCall.pin) {
+      return `Enlace registrado para PIN ${pairCall.pin} (${pairCall.sessionId}). Si el otro equipo no tiene sesión activa, inicia sesión primero en la PC o el móvil.`;
+    }
+    return `Enlace registrado (${pairCall.sessionId}), pero el QR no traía PIN activo.`;
   };
 
   const handleAutomaticQrRecognition = async (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
@@ -6014,14 +6059,14 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (!trimmed || scanHandlingInFlight) return;
 
     const now = Date.now();
-    if (trimmed === lastHandledCode && now - lastHandledAt < 3000) {
+    if (trimmed === lastHandledCode && now - lastHandledAt < 2500) {
       return;
     }
 
     const pairCall = parsePairPayload(trimmed);
     if (!pairCall) {
       if (statusEl) {
-        statusEl.textContent = 'QR leído, pero no es un código de vinculación válido de PIN-MLS.';
+        statusEl.textContent = 'QR detectado, pero no corresponde a una sesión de vinculación válida.';
       }
       return;
     }
@@ -6035,7 +6080,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       statusEl.textContent = `QR reconocido (${pairCall.sessionId}). Vinculando dispositivos...`;
     }
 
-    if (pairCall.pin && pairCall.pin !== 'SIN-PIN') {
+    if (pairCall.pin) {
       const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
       if (inviteInput) {
         inviteInput.value = pairCall.pin;
@@ -6044,19 +6089,19 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
 
     try {
-      await executeDeviceLinking(pairCall, statusEl);
+      const summaryMsg = await executeDeviceLinking(pairCall, statusEl);
       if (statusEl) {
-        statusEl.textContent = `Dispositivos vinculados (${pairCall.sessionId}).`;
+        statusEl.textContent = summaryMsg;
       }
       if (modal) {
         window.setTimeout(() => {
           modal.classList.remove('is-open');
           modal.style.display = 'none';
-        }, 900);
+        }, 1400);
       }
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = `Error al completar la vinculación: ${(err as Error).message}`;
+        statusEl.textContent = `Error al vincular: ${(err as Error).message}`;
       }
     } finally {
       scanHandlingInFlight = false;
@@ -6067,13 +6112,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
     if (!video || !navigator.mediaDevices?.getUserMedia) {
       if (statusEl) {
-        statusEl.textContent = 'Cámara no disponible. Pega o introduce el código QR de vinculación.';
+        statusEl.textContent = 'Cámara no disponible en este navegador. Pega el código QR abajo.';
       }
       return;
     }
 
     if (statusEl) {
-      statusEl.textContent = 'Abriendo cámara para leer el QR automáticamente...';
+      statusEl.textContent = 'Abriendo cámara para escanear automáticamente...';
     }
 
     try {
@@ -6104,7 +6149,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
 
       if (statusEl) {
-        statusEl.textContent = 'Cámara activa: apunta al código QR para vincular automáticamente.';
+        statusEl.textContent = 'Cámara activa: enfoca el código QR de la PC para vincular.';
       }
 
       const detectTick = async () => {
@@ -6261,7 +6306,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (payloadEl) payloadEl.textContent = serialized;
     if (canvas) drawCanvasQr(canvas, serialized);
     if (statusEl) {
-      statusEl.textContent = `Llamado de vinculación Móvil ↔ PC listo (${linkCall.sessionId}). Escanéalo desde el móvil.`;
+      statusEl.textContent = linkCall.pin
+        ? `Llamado de vinculación para PIN ${linkCall.pin} (${linkCall.sessionId}). Escanéalo desde el móvil.`
+        : `Llamado de vinculación (${linkCall.sessionId}). Escanéalo desde el móvil.`;
     }
   };
 
