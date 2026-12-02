@@ -5742,29 +5742,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
 /* === MR GIL LINKQR BUTTON PC-QR / MOBILE-SCAN HOOK === */
 (() => {
-  interface DecodedLinkPacket {
-    app: string;
-    v: number;
-    action: 'sync_devices';
-    pin: string;
-    sessionId: string;
-    nonce: string;
-    ts: number;
-    rawDecoded: string;
-  }
-
   let activeQrStream: MediaStream | null = null;
   let activeScanRaf: number | null = null;
   let scanHandlingInFlight = false;
   let lastHandledCode = '';
   let lastHandledAt = 0;
-
-  const isMobileDevice = (): boolean => {
-    const ua = navigator.userAgent || '';
-    const mobileUa = /android|iphone|ipad|ipod|mobile|windows phone/i.test(ua);
-    const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    return mobileUa || (coarsePointer && window.innerWidth <= 900) || window.innerWidth <= 640;
-  };
 
   const stopQrCamera = () => {
     if (activeScanRaf !== null) {
@@ -5778,7 +5760,6 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   };
 
   const showAutoQrNotification = (title: string, message: string, isError: boolean) => {
-    // 1. Notificacion flotante visible en la interfaz (siempre funciona)
     let toast = document.getElementById('pin-qr-auto-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -5817,16 +5798,14 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           if (toast) toast.style.display = 'none';
         }, 260);
       }
-    }, 4200);
+    }, 4500);
 
-    // 2. Vibracion en movil
     try {
       if (typeof navigator.vibrate === 'function') {
         navigator.vibrate(isError ? [120, 60, 120] : [80]);
       }
     } catch {}
 
-    // 3. Notificacion nativa del navegador si esta concedida
     try {
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         new Notification(title, { body: message });
@@ -5834,196 +5813,95 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     } catch {}
   };
 
-  const getCurrentPinValue = (): string => {
-    try {
-      const vPin = (vault as unknown as { pin?: string } | null)?.pin;
-      if (vPin && vPin.trim()) return vPin.trim().toUpperCase();
-    } catch {}
-    return '';
+  // 1. PC: Inyectar QR real del pinapp://v1/link?... dentro del modal nativo #link-wait-dialog
+  let lastRenderedLinkUri = '';
+  const syncNativeLinkWaitQr = () => {
+    const dlg = document.getElementById('link-wait-dialog') as HTMLDialogElement | null;
+    const out = document.getElementById('link-qr-output') as HTMLTextAreaElement | null;
+    if (!dlg || !out || !dlg.open) return;
+
+    let wrap = document.getElementById('pin-native-link-qr-wrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'pin-native-link-qr-wrap';
+      wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:8px;margin:10px 0 12px;padding:12px;background:#ffffff;border-radius:12px;';
+      const canvas = document.createElement('canvas');
+      canvas.id = 'pin-native-link-qr-canvas';
+      canvas.style.cssText = 'display:block;max-width:100%;height:auto;';
+      wrap.appendChild(canvas);
+      out.parentElement?.insertBefore(wrap, out);
+    }
+
+    const uri = (out.value || '').trim();
+    if (!uri.startsWith('pinapp://v1/link?')) return;
+    if (uri === lastRenderedLinkUri) return;
+    lastRenderedLinkUri = uri;
+
+    const canvas = document.getElementById('pin-native-link-qr-canvas') as HTMLCanvasElement | null;
+    if (canvas) {
+      void QRCode.toCanvas(canvas, uri, {
+        width: 240,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#000000', light: '#ffffff' },
+      });
+    }
   };
 
-  const encodePacket = (obj: Record<string, unknown>, key = 'PIN-MLS-SYNC-V1'): string => {
-    const jsonBytes = new TextEncoder().encode(JSON.stringify(obj));
-    const keyBytes = new TextEncoder().encode(key);
-    const out = new Uint8Array(jsonBytes.length);
-    for (let i = 0; i < jsonBytes.length; i++) {
-      out[i] = jsonBytes[i] ^ keyBytes[i % keyBytes.length];
+  document.getElementById('btn-onboarding-link')?.addEventListener('click', () => {
+    lastRenderedLinkUri = '';
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts++;
+      syncNativeLinkWaitQr();
+      if (lastRenderedLinkUri || attempts > 30) {
+        window.clearInterval(timer);
+      }
+    }, 200);
+  });
+
+  // 2. MOVIL: Escanear QR real y pasarlo al flujo nativo de #devices-dialog
+  const handoffScannedUriToDevicesDialog = (uri: string, modal?: HTMLElement | null) => {
+    stopQrCamera();
+    if (modal) {
+      modal.classList.remove('is-open');
+      modal.style.display = 'none';
     }
-    let bin = '';
-    for (let i = 0; i < out.length; i++) {
-      bin += String.fromCharCode(out[i]);
+
+    const openDevicesBtn = document.getElementById('btn-open-devices') as HTMLButtonElement | null;
+    if (openDevicesBtn) {
+      openDevicesBtn.click();
+    } else {
+      const dlg = document.getElementById('devices-dialog') as HTMLDialogElement | null;
+      if (dlg && !dlg.open) dlg.showModal();
     }
-    return 'PINQR1:' + btoa(bin);
+
+    window.setTimeout(() => {
+      const uriInput = document.getElementById('input-link-qr-uri') as HTMLTextAreaElement | null;
+      const mnemonicInput = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+      const authBtn = document.getElementById('btn-authorize-link') as HTMLButtonElement | null;
+
+      if (uriInput) {
+        uriInput.value = uri;
+        uriInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      const words = (mnemonicInput?.value || '').trim().split(/s+/).filter(Boolean);
+      if (words.length === 12 && authBtn && !authBtn.disabled) {
+        showAutoQrNotification('Autorizando PC...', 'QR válido detectado. Iniciando vinculación E2EE...', false);
+        authBtn.click();
+      } else {
+        mnemonicInput?.focus();
+        showAutoQrNotification(
+          'QR de PC reconocido',
+          'Ingresa tus 12 palabras para firmar el certificado y pulsa "Autorizar y vincular".',
+          false
+        );
+      }
+    }, 150);
   };
 
-  // Devuelve null si el QR leido NO es compatible con PIN-MLS
-  const tryDecodeCompatibleQr = (rawText: string, key = 'PIN-MLS-SYNC-V1'): DecodedLinkPacket | null => {
-    const trimmed = rawText.trim();
-    if (!trimmed) return null;
-
-    let candidateText = trimmed;
-
-    if (trimmed.startsWith('PINQR1:')) {
-      try {
-        const b64 = trimmed.slice('PINQR1:'.length).trim();
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) {
-          bytes[i] = bin.charCodeAt(i);
-        }
-        const keyBytes = new TextEncoder().encode(key);
-        const plainBytes = new Uint8Array(bytes.length);
-        for (let i = 0; i < bytes.length; i++) {
-          plainBytes[i] = bytes[i] ^ keyBytes[i % keyBytes.length];
-        }
-        candidateText = new TextDecoder().decode(plainBytes);
-      } catch {
-        return null;
-      }
-    }
-
-    // 1. Validar JSON de PIN-MLS
-    try {
-      const parsed = JSON.parse(candidateText) as Partial<DecodedLinkPacket> & { phrase?: string };
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        (parsed.app === 'pin-mls-sync' ||
-          parsed.app === 'pin-mls-pair-v1' ||
-          parsed.app === 'pin-mls-link' ||
-          parsed.action === 'sync_devices')
-      ) {
-        const pin = String(parsed.pin || getCurrentPinValue()).trim().toUpperCase();
-        const sessionId = String(parsed.sessionId || parsed.phrase || `SYNC-${Date.now().toString(36).toUpperCase()}`);
-        return {
-          app: String(parsed.app || 'pin-mls-sync'),
-          v: typeof parsed.v === 'number' ? parsed.v : 1,
-          action: 'sync_devices',
-          pin,
-          sessionId,
-          nonce: String(parsed.nonce || Math.random().toString(36).slice(2, 10).toUpperCase()),
-          ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
-          rawDecoded: candidateText,
-        };
-      }
-    } catch {}
-
-    // 2. Validar URI oficial pinapp://v1/link
-    if (candidateText.toLowerCase().startsWith('pinapp://v1/link')) {
-      let pin = getCurrentPinValue();
-      let sessionId = `SYNC-${Date.now().toString(36).toUpperCase()}`;
-      try {
-        const qIdx = candidateText.indexOf('?');
-        if (qIdx !== -1) {
-          const sp = new URLSearchParams(candidateText.slice(qIdx + 1));
-          const p = sp.get('pin');
-          const s = sp.get('session') || sp.get('phrase');
-          if (p) pin = p.trim().toUpperCase();
-          if (s) sessionId = s.trim().toUpperCase();
-        }
-      } catch {}
-      return {
-        app: 'pin-mls-sync',
-        v: 1,
-        action: 'sync_devices',
-        pin,
-        sessionId,
-        nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
-        ts: Date.now(),
-        rawDecoded: candidateText,
-      };
-    }
-
-    // No es un QR compatible
-    return null;
-  };
-
-  // Genera un QR REAL estandar ISO/IEC 18004 en el <canvas>
-  const drawRealQrOnCanvas = async (canvas: HTMLCanvasElement, encodedPayload: string) => {
-    await QRCode.toCanvas(canvas, encodedPayload, {
-      width: 260,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#000000',
-        light: '#ffffff',
-      },
-    });
-  };
-
-  const syncDeviceWithPacket = async (pkt: DecodedLinkPacket, statusEl: HTMLElement | null): Promise<void> => {
-    if (statusEl) {
-      statusEl.textContent = `QR compatible descifrado (${pkt.sessionId}). Sincronizando dispositivo...`;
-    }
-
-    try {
-      window.localStorage.setItem('pin_mls_synced_device_v1', JSON.stringify(pkt));
-    } catch {}
-
-    if (pkt.pin) {
-      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
-      if (inviteInput) {
-        inviteInput.value = pkt.pin;
-        inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    }
-
-    try {
-      if (vault) {
-        if (pkt.pin && pkt.pin !== vault.pin) {
-          if (!Array.isArray(vault.contacts)) {
-            vault.contacts = [];
-          }
-          const exists = vault.contacts.some((c) => String(c.pin || '').trim().toUpperCase() === pkt.pin);
-          if (!exists) {
-            vault.contacts.push({
-              pin: pkt.pin,
-              pk_root_b64: '',
-              trust_state: 'tofu',
-              alias_local: null,
-              updated_at: Math.floor(Date.now() / 1000),
-            });
-          }
-        }
-        await saveVault(vault);
-      }
-    } catch {}
-
-    try {
-      window.dispatchEvent(new CustomEvent('pin:device-synced', { detail: pkt }));
-    } catch {}
-
-    try {
-      if (typeof connectWebSocket === 'function') {
-        void connectWebSocket();
-      }
-    } catch {}
-
-    try {
-      if (typeof syncNow === 'function') {
-        await syncNow();
-      }
-    } catch {}
-
-    try {
-      if (vault && typeof showChatView === 'function') {
-        showChatView();
-      }
-      if (typeof renderAll === 'function') {
-        renderAll();
-      }
-    } catch {}
-
-    const okMsg = pkt.pin
-      ? `Sincronizado con PIN ${pkt.pin} (${pkt.sessionId}).`
-      : `Sincronización completada (${pkt.sessionId}).`;
-    if (statusEl) {
-      statusEl.textContent = okMsg;
-    }
-    showAutoQrNotification('Dispositivo vinculado', okMsg, false);
-  };
-
-  const onQrReadSuccess = async (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
+  const onQrReadSuccess = (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
     const clean = rawCode.trim();
     if (!clean || scanHandlingInFlight) return;
     const now = Date.now();
@@ -6032,36 +5910,18 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     lastHandledCode = clean;
     lastHandledAt = now;
 
-    const decoded = tryDecodeCompatibleQr(clean);
-    if (!decoded) {
+    if (!clean.startsWith('pinapp://v1/link?')) {
       const preview = clean.length > 48 ? clean.slice(0, 48) + '...' : clean;
       const errMsg = `El QR escaneado no es compatible con PIN-MLS (leído: "${preview}").`;
-      if (statusEl) {
-        statusEl.textContent = errMsg;
-      }
+      if (statusEl) statusEl.textContent = errMsg;
       showAutoQrNotification('QR no compatible', errMsg, true);
       return;
     }
 
     scanHandlingInFlight = true;
-    stopQrCamera();
-
     try {
-      const decodedBox = modal?.querySelector('#pin-qr-decoded-view') as HTMLElement | null;
-      if (decodedBox) {
-        decodedBox.textContent = decoded.rawDecoded;
-      }
-      await syncDeviceWithPacket(decoded, statusEl);
-      if (modal) {
-        window.setTimeout(() => {
-          modal.classList.remove('is-open');
-          modal.style.display = 'none';
-        }, 1200);
-      }
-    } catch (err) {
-      const msg = `Error al sincronizar QR: ${(err as Error).message}`;
-      if (statusEl) statusEl.textContent = msg;
-      showAutoQrNotification('Error de vinculación', msg, true);
+      if (statusEl) statusEl.textContent = 'QR LinkQr válido detectado. Abriendo autorización...';
+      handoffScannedUriToDevicesDialog(clean, modal);
     } finally {
       scanHandlingInFlight = false;
     }
@@ -6070,7 +5930,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   const startCameraAndDecodeLoop = async (modal: HTMLElement, statusEl: HTMLElement | null) => {
     const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
     if (!video || !navigator.mediaDevices?.getUserMedia) {
-      if (statusEl) statusEl.textContent = 'Cámara no disponible. Pega el código QR abajo para descifrar y sincronizar.';
+      if (statusEl) statusEl.textContent = 'Cámara no disponible. Pega el código pinapp://v1/link?... abajo.';
       return;
     }
 
@@ -6096,7 +5956,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       const nativeDetector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null;
 
       if (statusEl) {
-        statusEl.textContent = 'Lector QR activo: apunta al código QR real de la PC.';
+        statusEl.textContent = 'Lector QR activo: apunta al código QR que muestra tu PC.';
       }
 
       const tick = async () => {
@@ -6115,7 +5975,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
               inversionAttempts: 'attemptBoth',
             });
             if (qrResult && qrResult.data) {
-              await onQrReadSuccess(qrResult.data, statusEl, modal);
+              onQrReadSuccess(qrResult.data, statusEl, modal);
               if (!activeQrStream) return;
             }
 
@@ -6123,7 +5983,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
               const codes = await nativeDetector.detect(workCanvas);
               const found = codes.find((c) => typeof c.rawValue === 'string' && c.rawValue.trim().length > 0);
               if (found?.rawValue) {
-                await onQrReadSuccess(found.rawValue, statusEl, modal);
+                onQrReadSuccess(found.rawValue, statusEl, modal);
                 if (!activeQrStream) return;
               }
             }
@@ -6140,37 +6000,27 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       });
     } catch {
       if (statusEl) {
-        statusEl.textContent = 'Permite el acceso a la cámara o pega el código QR abajo.';
+        statusEl.textContent = 'Permite el acceso a la cámara o pega el código pinapp://v1/link?... abajo.';
       }
     }
   };
 
-  const getOrCreateQrModal = (): HTMLElement => {
+  const getOrCreateQrScannerModal = (): HTMLElement => {
     let modal = document.getElementById('pin-qr-link-modal');
     if (!modal) {
       modal = document.createElement('div');
       modal.id = 'pin-qr-link-modal';
       modal.className = 'pin-qr-modal-backdrop';
       modal.innerHTML = `
-        <div class="pin-qr-modal-card" role="dialog" aria-modal="true" aria-label="Vincular dispositivo por QR">
+        <div class="pin-qr-modal-card" role="dialog" aria-modal="true" aria-label="Vincular PC por QR">
           <div class="pin-qr-modal-head">
-            <h3 id="pin-qr-modal-title">Vincular dispositivo por QR</h3>
+            <h3 id="pin-qr-modal-title">Vincular PC (Escanear QR)</h3>
             <button type="button" class="pin-qr-close-btn" id="pin-qr-close-btn">✕ Cerrar</button>
           </div>
-          <div class="pin-qr-tabs">
-            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-tab-show">Mostrar QR (PC)</button>
-            <button type="button" class="pin-qr-tab-btn" id="pin-qr-tab-scan">Escanear QR (Móvil)</button>
-          </div>
-          <div id="pin-qr-view-show" class="pin-qr-box">
-            <canvas id="pin-qr-canvas" class="pin-qr-canvas"></canvas>
-            <div id="pin-qr-payload" class="pin-qr-payload"></div>
-            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-copy-btn">Copiar código QR</button>
-          </div>
-          <div id="pin-qr-view-scan" class="pin-qr-box" style="display:none;">
+          <div id="pin-qr-view-scan" class="pin-qr-box" style="display:flex;">
             <video id="pin-qr-video" class="pin-qr-video" playsinline muted></video>
-            <div id="pin-qr-decoded-view" class="pin-qr-payload"></div>
-            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega aquí el contenido del QR para descifrar y sincronizar..." />
-            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Descifrar y sincronizar</button>
+            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="O pega aquí pinapp://v1/link?..." />
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Autorizar código</button>
           </div>
           <div id="pin-qr-status" class="pin-qr-status"></div>
         </div>
@@ -6195,106 +6045,24 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         }
       });
 
-      modal.querySelector('#pin-qr-copy-btn')?.addEventListener('click', async () => {
-        const txt = modal!.querySelector('#pin-qr-payload')?.textContent || '';
-        const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
-        try {
-          await navigator.clipboard?.writeText(txt);
-          if (st) st.textContent = 'Código QR copiado.';
-        } catch {
-          if (st) st.textContent = 'Copia el código mostrado arriba.';
-        }
-      });
-
       const manualInput = modal.querySelector('#pin-qr-manual-input') as HTMLInputElement | null;
-      manualInput?.addEventListener('input', () => {
-        const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
-        if ((manualInput.value || '').trim().length >= 4) {
-          void onQrReadSuccess(manualInput.value, st, modal);
-        }
-      });
-
       modal.querySelector('#pin-qr-apply-manual-btn')?.addEventListener('click', () => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
-        void onQrReadSuccess(manualInput?.value || '', st, modal);
+        onQrReadSuccess(manualInput?.value || '', st, modal);
       });
     }
     return modal;
   };
 
-  const openQrModalDirect = (mode: 'show' | 'scan', customTitle?: string) => {
+  (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner = () => {
     stopQrCamera();
     scanHandlingInFlight = false;
-
-    const modal = getOrCreateQrModal();
-    const titleEl = modal.querySelector('#pin-qr-modal-title') as HTMLElement | null;
-    const viewShow = modal.querySelector('#pin-qr-view-show') as HTMLElement | null;
-    const viewScan = modal.querySelector('#pin-qr-view-scan') as HTMLElement | null;
-    const canvas = modal.querySelector('#pin-qr-canvas') as HTMLCanvasElement | null;
-    const payloadEl = modal.querySelector('#pin-qr-payload') as HTMLElement | null;
-    const decodedView = modal.querySelector('#pin-qr-decoded-view') as HTMLElement | null;
+    const modal = getOrCreateQrScannerModal();
     const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement | null;
-
-    if (titleEl) {
-      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Lector QR)' : 'Vincular Móvil ↔ PC');
-    }
-
     modal.style.display = 'flex';
     modal.classList.add('is-open');
-
-    if (mode === 'scan') {
-      if (viewScan) viewScan.style.display = 'flex';
-      if (viewShow) viewShow.style.display = 'none';
-      if (decodedView) decodedView.textContent = '';
-      void startCameraAndDecodeLoop(modal, statusEl);
-      return;
-    }
-
-    if (viewShow) viewShow.style.display = 'flex';
-    if (viewScan) viewScan.style.display = 'none';
-
-    const rand = () => Math.random().toString(36).slice(2, 8).toUpperCase();
-    const pkt = {
-      app: 'pin-mls-sync',
-      v: 1,
-      action: 'sync_devices',
-      pin: getCurrentPinValue(),
-      sessionId: `SYNC-${rand()}-${rand()}`,
-      nonce: `${rand()}${rand()}`,
-      ts: Date.now(),
-    };
-    const encoded = encodePacket(pkt);
-
-    if (payloadEl) payloadEl.textContent = encoded;
-    if (canvas) {
-      void drawRealQrOnCanvas(canvas, encoded).catch((err) => {
-        if (statusEl) statusEl.textContent = `Error generando QR: ${(err as Error).message}`;
-      });
-    }
-    if (statusEl) {
-      statusEl.textContent = pkt.pin
-        ? `QR real listo para sincronizar PIN ${pkt.pin} (${pkt.sessionId}).`
-        : `QR real listo para sincronizar (${pkt.sessionId}).`;
-    }
+    void startCameraAndDecodeLoop(modal, statusEl);
   };
-
-  (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner = () => {
-    openQrModalDirect('scan', 'Vincular PC');
-  };
-
-  document.addEventListener('click', (ev) => {
-    const target = ev.target as HTMLElement | null;
-    const btn = target?.closest('button, a, [role="button"]') as HTMLElement | null;
-    if (!btn) return;
-
-    const label = (btn.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
-    if (label.includes('vincular a un pin existente') || label.includes('linkqr')) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      ev.stopImmediatePropagation();
-      openQrModalDirect(isMobileDevice() ? 'scan' : 'show');
-    }
-  }, true);
 })();
 
 /* === MR GIL PERSISTENT VINCULAR PC MENU BUTTON === */
