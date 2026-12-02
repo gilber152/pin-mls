@@ -4998,13 +4998,15 @@ html body.pin-mobile-menu-open #btn-sync-now,
   pointer-events: none !important;
 }
 
-
 /* === VINCULAR PC BUTTON SIZE MATCH === */
-#pin-menu-link-pc-btn {
+#pin-menu-link-pc-btn,
+body.pin-mobile-menu-open #pin-menu-link-pc-btn {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  width: auto !important;
+  flex: 0 0 auto !important;
   min-height: 36px;
   padding: 7px 12px;
   font-size: 0.88rem;
@@ -5012,8 +5014,4 @@ html body.pin-mobile-menu-open #btn-sync-now,
   border-radius: 10px;
   box-sizing: border-box;
   white-space: nowrap;
-}
-body.pin-mobile-menu-open #pin-menu-link-pc-btn {
-  display: flex !important;
-  width: 100%;
 }
