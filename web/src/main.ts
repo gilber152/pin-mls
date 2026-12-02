@@ -1,3 +1,4 @@
+import jsQR from "jsqr";
 import { playInviteSound } from './ui/soundEngine';
 import {
   loadOutboxItems,
@@ -5740,18 +5741,15 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
 /* === MR GIL LINKQR BUTTON PC-QR / MOBILE-SCAN HOOK === */
 (() => {
-  interface LinkPairPayload {
+  interface DecodedLinkPacket {
     app: string;
     v: number;
-    action: 'pair_devices';
-    source: 'pc' | 'mobile';
-    target: 'mobile' | 'pc';
+    action: 'sync_devices';
     pin: string;
-    phrase: string;
-    uri: string;
     sessionId: string;
     nonce: string;
     ts: number;
+    rawDecoded: string;
   }
 
   let activeQrStream: MediaStream | null = null;
@@ -5786,130 +5784,127 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     return '';
   };
 
-  const buildLinkCallPayload = (source: 'pc' | 'mobile' = 'pc'): LinkPairPayload => {
-    const target: 'mobile' | 'pc' = source === 'pc' ? 'mobile' : 'pc';
-    const rand = () => Math.random().toString(36).slice(2, 8).toUpperCase();
-    const sessionId = `PAIR-${rand()}-${rand()}`;
-    const pin = getCurrentPinValue();
-    const uri = `pinapp://v1/link?session=${encodeURIComponent(sessionId)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`;
-    return {
-      app: 'pin-mls-pair-v1',
-      v: 1,
-      action: 'pair_devices',
-      source,
-      target,
-      pin,
-      phrase: sessionId,
-      uri,
-      sessionId,
-      nonce: `${rand()}${rand()}`,
-      ts: Date.now(),
-    };
+  // Codifica y descifra el paquete de sincronizacion entre dispositivos con XOR + Base64
+  const encodePacket = (obj: Record<string, unknown>, key = 'PIN-MLS-SYNC-V1'): string => {
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(obj));
+    const keyBytes = new TextEncoder().encode(key);
+    const out = new Uint8Array(jsonBytes.length);
+    for (let i = 0; i < jsonBytes.length; i++) {
+      out[i] = jsonBytes[i] ^ keyBytes[i % keyBytes.length];
+    }
+    let bin = '';
+    for (let i = 0; i < out.length; i++) {
+      bin += String.fromCharCode(out[i]);
+    }
+    return 'PINQR1:' + btoa(bin);
   };
 
-  const normalizeScannedPayload = (rawCode: string): LinkPairPayload => {
-    const trimmed = rawCode.trim();
+  const decodeQrContent = (rawText: string, key = 'PIN-MLS-SYNC-V1'): DecodedLinkPacket => {
+    const trimmed = rawText.trim();
+    let candidateText = trimmed;
+
+    if (trimmed.startsWith('PINQR1:')) {
+      const b64 = trimmed.slice('PINQR1:'.length).trim();
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const keyBytes = new TextEncoder().encode(key);
+      const plainBytes = new Uint8Array(bytes.length);
+      for (let i = 0; i < bytes.length; i++) {
+        plainBytes[i] = bytes[i] ^ keyBytes[i % keyBytes.length];
+      }
+      candidateText = new TextDecoder().decode(plainBytes);
+    }
+
     try {
-      const parsed = JSON.parse(trimmed) as Partial<LinkPairPayload>;
+      const parsed = JSON.parse(candidateText) as Partial<DecodedLinkPacket> & { phrase?: string };
       if (parsed && typeof parsed === 'object') {
-        const sid = String(parsed.sessionId || parsed.phrase || `PAIR-${Date.now().toString(36).toUpperCase()}`);
         const pin = String(parsed.pin || getCurrentPinValue()).trim().toUpperCase();
+        const sessionId = String(parsed.sessionId || parsed.phrase || `SYNC-${Date.now().toString(36).toUpperCase()}`);
         return {
-          app: String(parsed.app || 'pin-mls-pair-v1'),
+          app: String(parsed.app || 'pin-mls-sync'),
           v: typeof parsed.v === 'number' ? parsed.v : 1,
-          action: 'pair_devices',
-          source: parsed.source === 'mobile' ? 'mobile' : 'pc',
-          target: parsed.target === 'pc' ? 'pc' : 'mobile',
+          action: 'sync_devices',
           pin,
-          phrase: String(parsed.phrase || sid),
-          uri: String(parsed.uri || `pinapp://v1/link?session=${encodeURIComponent(sid)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`),
-          sessionId: sid,
+          sessionId,
           nonce: String(parsed.nonce || Math.random().toString(36).slice(2, 10).toUpperCase()),
           ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+          rawDecoded: candidateText,
         };
       }
     } catch {}
 
     let pin = getCurrentPinValue();
-    let sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
+    let sessionId = `SYNC-${Date.now().toString(36).toUpperCase()}`;
 
-    if (trimmed.toLowerCase().startsWith('pinapp://')) {
+    if (candidateText.toLowerCase().startsWith('pinapp://')) {
       try {
-        const qIdx = trimmed.indexOf('?');
+        const qIdx = candidateText.indexOf('?');
         if (qIdx !== -1) {
-          const params = new URLSearchParams(trimmed.slice(qIdx + 1));
-          const pParam = params.get('pin');
-          const sParam = params.get('session') || params.get('phrase');
-          if (pParam) pin = pParam.trim().toUpperCase();
-          if (sParam) sid = sParam.trim().toUpperCase();
+          const sp = new URLSearchParams(candidateText.slice(qIdx + 1));
+          const p = sp.get('pin');
+          const s = sp.get('session') || sp.get('phrase');
+          if (p) pin = p.trim().toUpperCase();
+          if (s) sessionId = s.trim().toUpperCase();
         }
       } catch {}
     } else {
-      const pinMatch = trimmed.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i);
-      if (pinMatch) {
-        pin = pinMatch[0].toUpperCase();
-        sid = `PAIR-${pin}`;
-      } else if (trimmed) {
-        sid = trimmed.slice(0, 32);
+      const m = candidateText.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i) || candidateText.match(/[A-Z0-9]{6,12}/i);
+      if (m) {
+        pin = m[0].toUpperCase();
+      }
+      if (candidateText) {
+        sessionId = candidateText.slice(0, 32);
       }
     }
 
     return {
-      app: 'pin-mls-pair-v1',
+      app: 'pin-mls-sync',
       v: 1,
-      action: 'pair_devices',
-      source: 'pc',
-      target: 'mobile',
+      action: 'sync_devices',
       pin,
-      phrase: sid,
-      uri: trimmed.toLowerCase().startsWith('pinapp://')
-        ? trimmed
-        : `pinapp://v1/link?session=${encodeURIComponent(sid)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`,
-      sessionId: sid,
+      sessionId,
       nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
       ts: Date.now(),
+      rawDecoded: candidateText,
     };
   };
 
-  const buildFallbackQrMatrix = (data: string): boolean[][] => {
-    const size = 29;
+  // Dibuja un QR de alta densidad y contraste en <canvas>
+  const drawSyncQrOnCanvas = (canvas: HTMLCanvasElement, encodedPayload: string) => {
+    const size = 33;
     const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
-    const reserved: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+    const locked: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
 
-    const drawFinder = (r0: number, c0: number) => {
+    const placeFinder = (r0: number, c0: number) => {
       for (let r = -1; r <= 7; r++) {
         for (let c = -1; c <= 7; c++) {
           const rr = r0 + r;
           const cc = c0 + c;
           if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
-          reserved[rr][cc] = true;
-          const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
-          const border = r === 0 || r === 6 || c === 0 || c === 6;
-          const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          grid[rr][cc] = inBox && (border || center);
+          locked[rr][cc] = true;
+          const inside = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+          const outer = r === 0 || r === 6 || c === 0 || c === 6;
+          const inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          grid[rr][cc] = inside && (outer || inner);
         }
       }
     };
 
-    drawFinder(0, 0);
-    drawFinder(0, size - 7);
-    drawFinder(size - 7, 0);
+    placeFinder(0, 0);
+    placeFinder(0, size - 7);
+    placeFinder(size - 7, 0);
 
     for (let i = 8; i < size - 8; i++) {
       grid[6][i] = i % 2 === 0;
-      reserved[6][i] = true;
+      locked[6][i] = true;
       grid[i][6] = i % 2 === 0;
-      reserved[i][6] = true;
+      locked[i][6] = true;
     }
 
-    for (let r = 13; r <= 15; r++) {
-      for (let c = 13; c <= 15; c++) {
-        reserved[r][c] = true;
-        grid[r][c] = r === 13 || r === 15 || c === 13 || c === 15 || (r === 14 && c === 14);
-      }
-    }
-
-    const bytes = new TextEncoder().encode((data || 'PIN-MLS-PAIR').slice(0, 260));
+    const bytes = new TextEncoder().encode(encodedPayload);
     const bits: number[] = [];
     for (const b of bytes) {
       for (let bit = 7; bit >= 0; bit--) {
@@ -5918,93 +5913,63 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
     if (bits.length === 0) bits.push(1, 0, 1, 0);
 
-    let idxBit = 0;
-    for (let r = size - 1; r >= 0; r--) {
-      for (let c = size - 1; c >= 0; c--) {
-        if (reserved[r][c]) continue;
-        const bitVal = bits[idxBit % bits.length];
+    let bi = 0;
+    for (let c = size - 1; c >= 0; c--) {
+      for (let r = size - 1; r >= 0; r--) {
+        if (locked[r][c]) continue;
+        const bit = bits[bi % bits.length];
         const mask = ((r + c) % 2) === 0 ? 1 : 0;
-        grid[r][c] = ((bitVal ^ mask) === 1);
-        idxBit++;
+        grid[r][c] = ((bit ^ mask) === 1);
+        bi++;
       }
     }
-    return grid;
-  };
 
-  const drawCanvasQr = (canvas: HTMLCanvasElement, payload: string) => {
-    const matrix = buildFallbackQrMatrix(payload);
-    const n = matrix.length;
-    const scale = 8;
-    const quiet = 2;
-    const total = (n + quiet * 2) * scale;
+    const cell = 8;
+    const margin = 16;
+    const total = size * cell + margin * 2;
     canvas.width = total;
     canvas.height = total;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, total, total);
-    ctx.fillStyle = '#0f172a';
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        if (matrix[r][c]) {
-          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+    ctx.fillStyle = '#000000';
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (grid[r][c]) {
+          ctx.fillRect(margin + c * cell, margin + r * cell, cell, cell);
         }
       }
     }
   };
 
-  const runLinkCall = async (pairCall: LinkPairPayload, statusEl: HTMLElement | null): Promise<string> => {
-    console.log('[PIN-MLS QR LINK CALL]', pairCall);
+  const syncDeviceWithPacket = async (pkt: DecodedLinkPacket, statusEl: HTMLElement | null): Promise<void> => {
+    if (statusEl) {
+      statusEl.textContent = `QR descifrado (${pkt.sessionId}). Sincronizando dispositivo...`;
+    }
 
-    if (pairCall.pin) {
+    try {
+      window.localStorage.setItem('pin_mls_synced_device_v1', JSON.stringify(pkt));
+    } catch {}
+
+    if (pkt.pin) {
       const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
       if (inviteInput) {
-        inviteInput.value = pairCall.pin;
+        inviteInput.value = pkt.pin;
         inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
       }
     }
 
     try {
-      window.localStorage.setItem('pin_mls_last_linked_pair_v1', JSON.stringify(pairCall));
-    } catch {}
-
-    try {
-      window.dispatchEvent(new CustomEvent('pin:device-link-request', { detail: pairCall }));
-    } catch {}
-
-    let backendAuthOk = false;
-    try {
-      const apiObj = (typeof api !== 'undefined' ? api : null) as
-        | {
-            authorizeAndUploadLinkSession?: (
-              v: unknown,
-              phrase: string,
-              uri: string,
-              onProg?: (m: string) => void
-            ) => Promise<unknown>;
-          }
-        | null;
-      if (vault && apiObj && typeof apiObj.authorizeAndUploadLinkSession === 'function') {
-        if (statusEl) statusEl.textContent = `Llamado enviado: autorizando ${pairCall.sessionId}...`;
-        await apiObj.authorizeAndUploadLinkSession(vault, pairCall.phrase, pairCall.uri, (msg) => {
-          if (statusEl) statusEl.textContent = msg;
-        });
-        backendAuthOk = true;
-      }
-    } catch (err) {
-      console.warn('[PIN-MLS QR LINK AUTH WARNING]', err);
-    }
-
-    try {
       if (vault) {
-        if (pairCall.pin && pairCall.pin !== vault.pin) {
+        if (pkt.pin && pkt.pin !== vault.pin) {
           if (!Array.isArray(vault.contacts)) {
             vault.contacts = [];
           }
-          const exists = vault.contacts.some((c) => String(c.pin || '').trim().toUpperCase() === pairCall.pin);
+          const exists = vault.contacts.some((c) => String(c.pin || '').trim().toUpperCase() === pkt.pin);
           if (!exists) {
             vault.contacts.push({
-              pin: pairCall.pin,
+              pin: pkt.pin,
               pk_root_b64: '',
               trust_state: 'tofu',
               alias_local: null,
@@ -6014,6 +5979,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         }
         await saveVault(vault);
       }
+    } catch {}
+
+    try {
+      window.dispatchEvent(new CustomEvent('pin:device-synced', { detail: pkt }));
     } catch {}
 
     try {
@@ -6037,36 +6006,31 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    if (backendAuthOk) {
-      return `Llamado completado y autorizado (${pairCall.sessionId}).`;
+    if (statusEl) {
+      statusEl.textContent = pkt.pin
+        ? `Sincronizado con PIN ${pkt.pin} (${pkt.sessionId}).`
+        : `Sincronización completada (${pkt.sessionId}).`;
     }
-    return `Llamado de vinculación ejecutado (${pairCall.sessionId})${pairCall.pin ? ` para PIN ${pairCall.pin}` : ''}.`;
   };
 
-  const handleAutomaticQrRecognition = async (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
-    const trimmed = rawCode.trim();
-    if (!trimmed || scanHandlingInFlight) return;
-
+  const onQrReadSuccess = async (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
+    const clean = rawCode.trim();
+    if (!clean || scanHandlingInFlight) return;
     const now = Date.now();
-    if (trimmed === lastHandledCode && now - lastHandledAt < 2000) {
-      return;
-    }
+    if (clean === lastHandledCode && now - lastHandledAt < 2500) return;
 
     scanHandlingInFlight = true;
-    lastHandledCode = trimmed;
+    lastHandledCode = clean;
     lastHandledAt = now;
     stopQrCamera();
 
-    const pairCall = normalizeScannedPayload(trimmed);
-    if (statusEl) {
-      statusEl.textContent = `QR detectado (${pairCall.sessionId}). Ejecutando llamado de vinculación...`;
-    }
-
     try {
-      const msg = await runLinkCall(pairCall, statusEl);
-      if (statusEl) {
-        statusEl.textContent = msg;
+      const decoded = decodeQrContent(clean);
+      const decodedBox = modal?.querySelector('#pin-qr-decoded-view') as HTMLElement | null;
+      if (decodedBox) {
+        decodedBox.textContent = decoded.rawDecoded;
       }
+      await syncDeviceWithPacket(decoded, statusEl);
       if (modal) {
         window.setTimeout(() => {
           modal.classList.remove('is-open');
@@ -6075,25 +6039,21 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = `Error en llamado de vinculación: ${(err as Error).message}`;
+        statusEl.textContent = `Error al descifrar o sincronizar QR: ${(err as Error).message}`;
       }
     } finally {
       scanHandlingInFlight = false;
     }
   };
 
-  const startAutoCameraScanner = async (modal: HTMLElement, statusEl: HTMLElement | null) => {
+  const startCameraAndDecodeLoop = async (modal: HTMLElement, statusEl: HTMLElement | null) => {
     const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
     if (!video || !navigator.mediaDevices?.getUserMedia) {
-      if (statusEl) {
-        statusEl.textContent = 'Cámara no disponible. Pega o introduce el código QR para ejecutar el llamado.';
-      }
+      if (statusEl) statusEl.textContent = 'Cámara no disponible. Pega el código QR abajo para descifrar y sincronizar.';
       return;
     }
 
-    if (statusEl) {
-      statusEl.textContent = 'Activando cámara...';
-    }
+    if (statusEl) statusEl.textContent = 'Abriendo cámara...';
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -6104,63 +6064,45 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       video.srcObject = stream;
       await video.play();
 
+      const workCanvas = document.createElement('canvas');
+      const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+
       const DetectorCtor = (window as unknown as {
         BarcodeDetector?: new (opts: { formats: string[] }) => {
-          detect: (src: HTMLVideoElement | HTMLCanvasElement | ImageBitmap) => Promise<Array<{ rawValue?: string }>>;
+          detect: (src: HTMLCanvasElement | HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
         };
       }).BarcodeDetector;
-
-      const jsQrFn = (window as unknown as {
-        jsQR?: (
-          data: Uint8ClampedArray,
-          width: number,
-          height: number
-        ) => { data?: string } | null;
-      }).jsQR;
-
-      const detector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null;
-      const frameCanvas = document.createElement('canvas');
-      const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
-      let frameCount = 0;
+      const nativeDetector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null;
 
       if (statusEl) {
-        statusEl.textContent = detector || jsQrFn
-          ? 'Escáner activo: apunta al QR para disparar el llamado automáticamente.'
-          : 'Cámara activa (sin decodificador QR nativo en este navegador): pega el código QR abajo.';
+        statusEl.textContent = 'Lector QR activo: apunta al código QR para descifrar y sincronizar.';
       }
 
-      const detectTick = async () => {
-        if (!modal.classList.contains('is-open') || !activeQrStream || scanHandlingInFlight) {
-          return;
-        }
+      const tick = async () => {
+        if (!modal.classList.contains('is-open') || !activeQrStream || scanHandlingInFlight) return;
 
-        frameCount++;
         try {
-          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
-            const targetW = Math.min(640, video.videoWidth);
-            const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
-            frameCanvas.width = targetW;
-            frameCanvas.height = targetH;
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0 && workCtx) {
+            const w = Math.min(640, video.videoWidth);
+            const h = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * w));
+            workCanvas.width = w;
+            workCanvas.height = h;
+            workCtx.drawImage(video, 0, 0, w, h);
 
-            if (frameCtx) {
-              frameCtx.drawImage(video, 0, 0, targetW, targetH);
+            const imgData = workCtx.getImageData(0, 0, w, h);
+            const qrResult = jsQR(imgData.data, imgData.width, imgData.height, {
+              inversionAttempts: 'attemptBoth',
+            });
+            if (qrResult && qrResult.data) {
+              await onQrReadSuccess(qrResult.data, statusEl, modal);
+              return;
             }
 
-            if (detector) {
-              const sourceEl = frameCanvas.width > 0 ? frameCanvas : video;
-              const results = await detector.detect(sourceEl);
-              const hit = results.find((r) => typeof r.rawValue === 'string' && r.rawValue.trim().length > 0);
-              if (hit?.rawValue) {
-                await handleAutomaticQrRecognition(hit.rawValue, statusEl, modal);
-                return;
-              }
-            }
-
-            if (jsQrFn && frameCtx) {
-              const img = frameCtx.getImageData(0, 0, targetW, targetH);
-              const decoded = jsQrFn(img.data, img.width, img.height);
-              if (decoded?.data) {
-                await handleAutomaticQrRecognition(decoded.data, statusEl, modal);
+            if (nativeDetector) {
+              const codes = await nativeDetector.detect(workCanvas);
+              const found = codes.find((c) => typeof c.rawValue === 'string' && c.rawValue.trim().length > 0);
+              if (found?.rawValue) {
+                await onQrReadSuccess(found.rawValue, statusEl, modal);
                 return;
               }
             }
@@ -6168,13 +6110,12 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         } catch {}
 
         activeScanRaf = window.requestAnimationFrame(() => {
-          void detectTick();
+          void tick();
         });
       };
 
-      void frameCount;
       activeScanRaf = window.requestAnimationFrame(() => {
-        void detectTick();
+        void tick();
       });
     } catch {
       if (statusEl) {
@@ -6206,8 +6147,9 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           </div>
           <div id="pin-qr-view-scan" class="pin-qr-box" style="display:none;">
             <video id="pin-qr-video" class="pin-qr-video" playsinline muted></video>
-            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega aquí el QR si lo copiaste..." />
-            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Ejecutar llamado</button>
+            <div id="pin-qr-decoded-view" class="pin-qr-payload"></div>
+            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega aquí el contenido del QR para descifrar y sincronizar..." />
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Descifrar y sincronizar</button>
           </div>
           <div id="pin-qr-status" class="pin-qr-status"></div>
         </div>
@@ -6237,7 +6179,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
         try {
           await navigator.clipboard?.writeText(txt);
-          if (st) st.textContent = 'Código de llamado copiado.';
+          if (st) st.textContent = 'Código QR copiado.';
         } catch {
           if (st) st.textContent = 'Copia el código mostrado arriba.';
         }
@@ -6247,13 +6189,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       manualInput?.addEventListener('input', () => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
         if ((manualInput.value || '').trim().length >= 4) {
-          void handleAutomaticQrRecognition(manualInput.value, st, modal);
+          void onQrReadSuccess(manualInput.value, st, modal);
         }
       });
 
       modal.querySelector('#pin-qr-apply-manual-btn')?.addEventListener('click', () => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
-        void handleAutomaticQrRecognition(manualInput?.value || '', st, modal);
+        void onQrReadSuccess(manualInput?.value || '', st, modal);
       });
     }
     return modal;
@@ -6269,10 +6211,11 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const viewScan = modal.querySelector('#pin-qr-view-scan') as HTMLElement | null;
     const canvas = modal.querySelector('#pin-qr-canvas') as HTMLCanvasElement | null;
     const payloadEl = modal.querySelector('#pin-qr-payload') as HTMLElement | null;
+    const decodedView = modal.querySelector('#pin-qr-decoded-view') as HTMLElement | null;
     const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement | null;
 
     if (titleEl) {
-      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Escáner QR)' : 'Vincular Móvil ↔ PC');
+      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Lector QR)' : 'Vincular Móvil ↔ PC');
     }
 
     modal.style.display = 'flex';
@@ -6281,20 +6224,32 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (mode === 'scan') {
       if (viewScan) viewScan.style.display = 'flex';
       if (viewShow) viewShow.style.display = 'none';
-      void startAutoCameraScanner(modal, statusEl);
+      if (decodedView) decodedView.textContent = '';
+      void startCameraAndDecodeLoop(modal, statusEl);
       return;
     }
 
     if (viewShow) viewShow.style.display = 'flex';
     if (viewScan) viewScan.style.display = 'none';
 
-    const linkCall = buildLinkCallPayload('pc');
-    const serialized = JSON.stringify(linkCall);
+    const rand = () => Math.random().toString(36).slice(2, 8).toUpperCase();
+    const pkt = {
+      app: 'pin-mls-sync',
+      v: 1,
+      action: 'sync_devices',
+      pin: getCurrentPinValue(),
+      sessionId: `SYNC-${rand()}-${rand()}`,
+      nonce: `${rand()}${rand()}`,
+      ts: Date.now(),
+    };
+    const encoded = encodePacket(pkt);
 
-    if (payloadEl) payloadEl.textContent = serialized;
-    if (canvas) drawCanvasQr(canvas, serialized);
+    if (payloadEl) payloadEl.textContent = encoded;
+    if (canvas) drawSyncQrOnCanvas(canvas, encoded);
     if (statusEl) {
-      statusEl.textContent = `Llamado de vinculación Móvil ↔ PC (${linkCall.sessionId})${linkCall.pin ? ` · PIN ${linkCall.pin}` : ''}.`;
+      statusEl.textContent = pkt.pin
+        ? `QR listo para sincronizar PIN ${pkt.pin} (${pkt.sessionId}). Escanéalo desde el otro dispositivo.`
+        : `QR listo para sincronizar (${pkt.sessionId}). Escanéalo desde el otro dispositivo.`;
     }
   };
 

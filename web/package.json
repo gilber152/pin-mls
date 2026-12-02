@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",
-    "@capacitor/core": "^7.6.11"
+    "@capacitor/core": "^7.6.11",
+    "jsqr": "^1.4.0"
   }
 }
