@@ -4990,6 +4990,10 @@ body.pin-direct-chat-active #chat-active:not(.hidden) {
 }
 
 /* === HIDE MENU SYNC BUTTON === */
+html body #btn-sync-now,
+html body.pin-mobile-menu-open #btn-sync-now,
 #btn-sync-now {
   display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
