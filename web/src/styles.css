@@ -4999,25 +4999,29 @@ html body.pin-mobile-menu-open #btn-sync-now,
 }
 
 /* === VINCULAR PC BUTTON SIZE MATCH === */
-/* Asegurar que los botones ocultos no ocupen ninguna celda ni espacio */
+/* Especificidad (0,2,2,2) para vencer a :not(#btn-mobile-menu-toggle) y evitar celdas vacias */
 html body #btn-sync-now,
-html body.pin-mobile-menu-open #btn-sync-now,
 html body #btn-open-devices,
-html body.pin-mobile-menu-open #btn-open-devices,
 html body #btn-open-cloud-vault,
-html body.pin-mobile-menu-open #btn-open-cloud-vault,
 html body #btn-open-safe,
-html body.pin-mobile-menu-open #btn-open-safe,
 html body #btn-logout-session,
-html body.pin-mobile-menu-open #btn-logout-session,
 html body #btn-wipe-vault,
-html body.pin-mobile-menu-open #btn-wipe-vault {
+html body.pin-mobile-menu-open .topbar-actions > #btn-sync-now:not(#btn-mobile-menu-toggle),
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-devices:not(#btn-mobile-menu-toggle),
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-cloud-vault:not(#btn-mobile-menu-toggle),
+html body.pin-mobile-menu-open .topbar-actions > #btn-open-safe:not(#btn-mobile-menu-toggle),
+html body.pin-mobile-menu-open .topbar-actions > #btn-logout-session:not(#btn-mobile-menu-toggle),
+html body.pin-mobile-menu-open .topbar-actions > #btn-wipe-vault:not(#btn-mobile-menu-toggle) {
   display: none !important;
+  visibility: hidden !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
 /* Escritorio: boton compacto en linea con los demas */
-#pin-menu-link-pc-btn,
-body.pin-mobile-menu-open #pin-menu-link-pc-btn {
+#pin-menu-link-pc-btn {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
@@ -5034,9 +5038,8 @@ body.pin-mobile-menu-open #pin-menu-link-pc-btn {
 }
 
 /* Movil: cuadricula automatica de 2 columnas sin huecos vacios */
-@media (max-width: 768px) {
-  body.pin-mobile-menu-open .topbar-actions,
-  body.pin-mobile-menu-open [data-pin-mobile-actions-group="true"] {
+@media (max-width: 860px) {
+  body.pin-mobile-menu-open .topbar-actions {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
@@ -5044,8 +5047,9 @@ body.pin-mobile-menu-open #pin-menu-link-pc-btn {
     align-items: stretch !important;
   }
 
-  body.pin-mobile-menu-open .topbar-actions > button:not([hidden]),
-  body.pin-mobile-menu-open #pin-menu-link-pc-btn {
+  body.pin-mobile-menu-open .topbar-actions > button:not(#btn-mobile-menu-toggle):not([hidden]),
+  body.pin-mobile-menu-open .topbar-actions > #pin-menu-link-pc-btn {
+    display: inline-flex !important;
     width: 100% !important;
     min-width: 0 !important;
     margin: 0 !important;

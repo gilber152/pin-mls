@@ -6083,6 +6083,12 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   };
 
   const ensureVincularPcButtonVisible = () => {
+    ['btn-sync-now', 'btn-open-devices', 'btn-open-cloud-vault', 'btn-open-safe', 'btn-logout-session', 'btn-wipe-vault'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && !el.closest('#pin-settings-modal-overlay')) {
+        el.style.setProperty('display', 'none', 'important');
+      }
+    });
     // Asegurar que NO aparezca dentro del modal de configuracion
     const settingsOverlay = document.getElementById('pin-settings-modal-overlay');
     if (settingsOverlay) {
