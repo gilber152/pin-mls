@@ -6283,3 +6283,113 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, true);
 })();
+
+/* === MR GIL PERSISTENT VINCULAR PC MENU BUTTON === */
+(() => {
+  const triggerScanner = () => {
+    const openScanner = (window as unknown as { __pinOpenQrScanner?: () => void }).__pinOpenQrScanner;
+    if (typeof openScanner === 'function') {
+      openScanner();
+      return;
+    }
+    const m = document.getElementById('pin-qr-link-modal');
+    if (m) {
+      m.style.display = 'flex';
+      m.classList.add('is-open');
+    }
+    (document.getElementById('pin-qr-tab-scan') as HTMLButtonElement | null)?.click();
+  };
+
+  const buildMenuLinkButton = (className?: string, closeOverlay?: HTMLElement | null): HTMLButtonElement => {
+    const btn = document.createElement('button');
+    btn.id = 'pin-menu-link-pc-btn';
+    btn.type = 'button';
+    btn.className = className || 'btn-secondary';
+    btn.style.display = 'block';
+    btn.style.width = '100%';
+    btn.style.marginTop = '8px';
+    btn.textContent = '📷 Vincular PC';
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (closeOverlay && closeOverlay.parentElement) {
+        closeOverlay.remove();
+      }
+      triggerScanner();
+    });
+    return btn;
+  };
+
+  const ensureVincularPcButtonVisible = () => {
+    const settingsOverlay = document.getElementById('pin-settings-modal-overlay') as HTMLElement | null;
+    if (settingsOverlay && !settingsOverlay.querySelector('#pin-menu-link-pc-btn')) {
+      const devBtn = settingsOverlay.querySelector('#btn-open-devices') as HTMLElement | null;
+      const host = devBtn?.parentElement || settingsOverlay.querySelector('.modal-body, .card, div') || settingsOverlay;
+      const btn = buildMenuLinkButton(devBtn?.className, settingsOverlay);
+      if (devBtn && devBtn.parentElement === host) {
+        host.insertBefore(btn, devBtn.nextSibling);
+      } else {
+        host.appendChild(btn);
+      }
+    }
+
+    const visibleContainers = Array.from(document.querySelectorAll<HTMLElement>('aside, nav, dialog[open], div')).filter((el) => {
+      if (
+        el.id === 'pin-qr-link-modal' ||
+        el.id === 'pin-contacts-popover' ||
+        el.id === 'pin-contact-lp-menu' ||
+        el.id === 'pin-settings-modal-overlay'
+      ) {
+        return false;
+      }
+      if (el.hidden || el.classList.contains('hidden')) return false;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 60) return false;
+      const txt = (el.textContent || '').toLowerCase();
+      return (
+        txt.includes('dispositivos') &&
+        (txt.includes('apariencia') || txt.includes('nube') || txt.includes('respaldo') || txt.includes('cerrar'))
+      );
+    });
+
+    visibleContainers.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return (ra.width * ra.height) - (rb.width * rb.height);
+    });
+
+    const targetMenu = visibleContainers[0];
+    if (targetMenu && !targetMenu.querySelector('#pin-menu-link-pc-btn')) {
+      const devBtn = targetMenu.querySelector('#btn-open-devices') as HTMLElement | null;
+      const host = devBtn?.parentElement || targetMenu;
+      const btn = buildMenuLinkButton(devBtn?.className, null);
+      if (devBtn && devBtn.parentElement === host) {
+        host.insertBefore(btn, devBtn.nextSibling);
+      } else {
+        host.appendChild(btn);
+      }
+    }
+  };
+
+  document.addEventListener('click', (ev) => {
+    const el = (ev.target as HTMLElement | null)?.closest('button, a, [role="button"]') as HTMLElement | null;
+    if (!el) return;
+    const label = (el.textContent || '').replace(/s+/g, ' ').trim().toLowerCase();
+    const idCls = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''}`.toLowerCase();
+    if (
+      el.id === 'btn-open-settings' ||
+      label.includes('menú') ||
+      label.includes('menu') ||
+      label.includes('ajustes') ||
+      label.includes('config') ||
+      idCls.includes('menu') ||
+      idCls.includes('settings')
+    ) {
+      ensureVincularPcButtonVisible();
+      window.setTimeout(ensureVincularPcButtonVisible, 60);
+      window.setTimeout(ensureVincularPcButtonVisible, 220);
+    }
+  }, true);
+})();
