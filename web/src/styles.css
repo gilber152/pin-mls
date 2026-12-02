@@ -4988,3 +4988,8 @@ body.pin-direct-chat-active #chat-active:not(.hidden) {
 #pin-qr-link-modal #pin-qr-tab-scan {
   display: none !important;
 }
+
+/* === HIDE MENU SYNC BUTTON === */
+#btn-sync-now {
+  display: none !important;
+}
