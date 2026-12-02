@@ -6341,13 +6341,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
   }): void => {
     document.getElementById('pin-6digit-modal')?.remove();
 
-    const backdrop = document.createElement('div');
-    backdrop.id = 'pin-6digit-modal';
-    backdrop.style.cssText =
-      'position:fixed;inset:0;z-index:1000000;background:rgba(2,6,23,0.78);display:flex;align-items:center;justify-content:center;padding:16px;';
+    const dlg = document.createElement('dialog');
+    dlg.id = 'pin-6digit-modal';
+    dlg.style.cssText =
+      'padding:0;border:0;background:transparent;max-width:340px;width:calc(100% - 32px);overflow:visible;';
 
-    backdrop.innerHTML = `
-      <div style="width:100%;max-width:340px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:18px;box-shadow:0 18px 40px rgba(0,0,0,0.55);font-family:system-ui,-apple-system,sans-serif;">
+    dlg.innerHTML = `
+      <div style="width:100%;box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:18px;box-shadow:0 18px 40px rgba(0,0,0,0.65);font-family:system-ui,-apple-system,sans-serif;">
         <h3 style="margin:0 0 6px;font-size:16px;">${opts.title}</h3>
         <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;line-height:1.4;">${opts.subtitle}</p>
         <input id="pin-6d-input-1" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de 6 dígitos"
@@ -6366,29 +6366,38 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       </div>
     `;
 
-    document.body.appendChild(backdrop);
+    document.body.appendChild(dlg);
+    if (typeof dlg.showModal === 'function') {
+      dlg.showModal();
+    } else {
+      dlg.setAttribute('open', 'true');
+    }
 
-    const inp1 = backdrop.querySelector('#pin-6d-input-1') as HTMLInputElement;
-    const inp2 = backdrop.querySelector('#pin-6d-input-2') as HTMLInputElement | null;
-    const errEl = backdrop.querySelector('#pin-6d-error') as HTMLParagraphElement;
-    const okBtn = backdrop.querySelector('#pin-6d-ok') as HTMLButtonElement;
-    const cancelBtn = backdrop.querySelector('#pin-6d-cancel') as HTMLButtonElement;
+    const inp1 = dlg.querySelector('#pin-6d-input-1') as HTMLInputElement;
+    const inp2 = dlg.querySelector('#pin-6d-input-2') as HTMLInputElement | null;
+    const errEl = dlg.querySelector('#pin-6d-error') as HTMLParagraphElement;
+    const okBtn = dlg.querySelector('#pin-6d-ok') as HTMLButtonElement;
+    const cancelBtn = dlg.querySelector('#pin-6d-cancel') as HTMLButtonElement;
 
     const sanitizeDigits = (el: HTMLInputElement) => {
-      el.value = el.value.replace(/D/g, '').slice(0, 6);
+      el.value = el.value.replace(/\D/g, '').slice(0, 6);
     };
     inp1.addEventListener('input', () => sanitizeDigits(inp1));
     inp2?.addEventListener('input', () => sanitizeDigits(inp2));
 
-    const close = () => backdrop.remove();
+    const close = () => {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+    };
     cancelBtn.addEventListener('click', close);
-    backdrop.addEventListener('click', (ev) => {
-      if (ev.target === backdrop) close();
+    dlg.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+      close();
     });
 
     const submit = async () => {
       const p1 = inp1.value.trim();
-      if (!/^d{6}$/.test(p1)) {
+      if (!/^\d{6}$/.test(p1)) {
         errEl.textContent = 'El PIN debe tener 6 dígitos.';
         inp1.focus();
         return;
@@ -6400,7 +6409,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
 
       okBtn.disabled = true;
-      errEl.textContent = 'Procesando...';
+      errEl.textContent = 'Cifrando y guardando...';
       try {
         await opts.onSubmit(p1);
         close();
@@ -6414,12 +6423,16 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     okBtn.addEventListener('click', () => { void submit(); });
     inp1.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
+        ev.preventDefault();
         if (inp2) inp2.focus();
         else void submit();
       }
     });
     inp2?.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') void submit();
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void submit();
+      }
     });
 
     window.setTimeout(() => inp1.focus(), 40);
@@ -6450,6 +6463,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         if (phrase.split(' ').length !== 12) {
           const st = document.getElementById('devices-status');
           if (st) st.textContent = 'Escribe primero tus 12 palabras arriba para cifrarlas con PIN.';
+          window.alert('Escribe primero tus 12 palabras en el campo superior antes de crear el PIN de 6 dígitos.');
           mnemonicEl.focus();
           return;
         }
