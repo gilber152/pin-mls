@@ -5807,20 +5807,15 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     };
   };
 
-  const parsePairPayload = (rawCode: string): LinkPairPayload | null => {
+  const normalizeScannedPayload = (rawCode: string): LinkPairPayload => {
     const trimmed = rawCode.trim();
-    if (!trimmed) return null;
-
     try {
       const parsed = JSON.parse(trimmed) as Partial<LinkPairPayload>;
-      if (
-        parsed &&
-        (parsed.app === 'pin-mls-pair-v1' || parsed.app === 'pin-mls-link' || parsed.action === 'pair_devices')
-      ) {
+      if (parsed && typeof parsed === 'object') {
         const sid = String(parsed.sessionId || parsed.phrase || `PAIR-${Date.now().toString(36).toUpperCase()}`);
         const pin = String(parsed.pin || getCurrentPinValue()).trim().toUpperCase();
         return {
-          app: 'pin-mls-pair-v1',
+          app: String(parsed.app || 'pin-mls-pair-v1'),
           v: typeof parsed.v === 'number' ? parsed.v : 1,
           action: 'pair_devices',
           source: parsed.source === 'mobile' ? 'mobile' : 'pc',
@@ -5835,9 +5830,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
+    let pin = getCurrentPinValue();
+    let sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
+
     if (trimmed.toLowerCase().startsWith('pinapp://')) {
-      let pin = getCurrentPinValue();
-      let sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
       try {
         const qIdx = trimmed.indexOf('?');
         if (qIdx !== -1) {
@@ -5848,41 +5844,31 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           if (sParam) sid = sParam.trim().toUpperCase();
         }
       } catch {}
-      return {
-        app: 'pin-mls-pair-v1',
-        v: 1,
-        action: 'pair_devices',
-        source: 'pc',
-        target: 'mobile',
-        pin,
-        phrase: sid,
-        uri: trimmed,
-        sessionId: sid,
-        nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
-        ts: Date.now(),
-      };
+    } else {
+      const pinMatch = trimmed.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i);
+      if (pinMatch) {
+        pin = pinMatch[0].toUpperCase();
+        sid = `PAIR-${pin}`;
+      } else if (trimmed) {
+        sid = trimmed.slice(0, 32);
+      }
     }
 
-    const pinMatch = trimmed.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/i);
-    if (pinMatch) {
-      const pin = pinMatch[0].toUpperCase();
-      const sid = `PAIR-${Date.now().toString(36).toUpperCase()}`;
-      return {
-        app: 'pin-mls-pair-v1',
-        v: 1,
-        action: 'pair_devices',
-        source: 'pc',
-        target: 'mobile',
-        pin,
-        phrase: sid,
-        uri: `pinapp://v1/link?session=${encodeURIComponent(sid)}&pin=${encodeURIComponent(pin)}`,
-        sessionId: sid,
-        nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
-        ts: Date.now(),
-      };
-    }
-
-    return null;
+    return {
+      app: 'pin-mls-pair-v1',
+      v: 1,
+      action: 'pair_devices',
+      source: 'pc',
+      target: 'mobile',
+      pin,
+      phrase: sid,
+      uri: trimmed.toLowerCase().startsWith('pinapp://')
+        ? trimmed
+        : `pinapp://v1/link?session=${encodeURIComponent(sid)}${pin ? `&pin=${encodeURIComponent(pin)}` : ''}`,
+      sessionId: sid,
+      nonce: Math.random().toString(36).slice(2, 10).toUpperCase(),
+      ts: Date.now(),
+    };
   };
 
   const buildFallbackQrMatrix = (data: string): boolean[][] => {
@@ -5967,9 +5953,26 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   };
 
-  const executeDeviceLinking = async (pairCall: LinkPairPayload, statusEl: HTMLElement | null): Promise<string> => {
-    let authorizedBackend = false;
+  const runLinkCall = async (pairCall: LinkPairPayload, statusEl: HTMLElement | null): Promise<string> => {
+    console.log('[PIN-MLS QR LINK CALL]', pairCall);
 
+    if (pairCall.pin) {
+      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
+      if (inviteInput) {
+        inviteInput.value = pairCall.pin;
+        inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+
+    try {
+      window.localStorage.setItem('pin_mls_last_linked_pair_v1', JSON.stringify(pairCall));
+    } catch {}
+
+    try {
+      window.dispatchEvent(new CustomEvent('pin:device-link-request', { detail: pairCall }));
+    } catch {}
+
+    let backendAuthOk = false;
     try {
       const apiObj = (typeof api !== 'undefined' ? api : null) as
         | {
@@ -5981,23 +5984,16 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
             ) => Promise<unknown>;
           }
         | null;
-
       if (vault && apiObj && typeof apiObj.authorizeAndUploadLinkSession === 'function') {
-        if (statusEl) statusEl.textContent = 'Autorizando vinculación de dispositivos con el servidor...';
+        if (statusEl) statusEl.textContent = `Llamado enviado: autorizando ${pairCall.sessionId}...`;
         await apiObj.authorizeAndUploadLinkSession(vault, pairCall.phrase, pairCall.uri, (msg) => {
           if (statusEl) statusEl.textContent = msg;
         });
-        authorizedBackend = true;
+        backendAuthOk = true;
       }
-    } catch (authErr) {
-      if (statusEl) {
-        statusEl.textContent = `No se pudo autorizar en servidor (${(authErr as Error).message}). Guardando enlace local...`;
-      }
+    } catch (err) {
+      console.warn('[PIN-MLS QR LINK AUTH WARNING]', err);
     }
-
-    try {
-      window.localStorage.setItem('pin_mls_last_linked_pair_v1', JSON.stringify(pairCall));
-    } catch {}
 
     try {
       if (vault) {
@@ -6021,10 +6017,6 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     } catch {}
 
     try {
-      window.dispatchEvent(new CustomEvent('pin:device-link-request', { detail: pairCall }));
-    } catch {}
-
-    try {
       if (typeof connectWebSocket === 'function') {
         void connectWebSocket();
       }
@@ -6045,13 +6037,10 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }
     } catch {}
 
-    if (authorizedBackend) {
-      return `Vinculación autorizada y sincronizada (${pairCall.sessionId})`;
+    if (backendAuthOk) {
+      return `Llamado completado y autorizado (${pairCall.sessionId}).`;
     }
-    if (pairCall.pin) {
-      return `Enlace registrado para PIN ${pairCall.pin} (${pairCall.sessionId}). Si el otro equipo no tiene sesión activa, inicia sesión primero en la PC o el móvil.`;
-    }
-    return `Enlace registrado (${pairCall.sessionId}), pero el QR no traía PIN activo.`;
+    return `Llamado de vinculación ejecutado (${pairCall.sessionId})${pairCall.pin ? ` para PIN ${pairCall.pin}` : ''}.`;
   };
 
   const handleAutomaticQrRecognition = async (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
@@ -6059,15 +6048,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (!trimmed || scanHandlingInFlight) return;
 
     const now = Date.now();
-    if (trimmed === lastHandledCode && now - lastHandledAt < 2500) {
-      return;
-    }
-
-    const pairCall = parsePairPayload(trimmed);
-    if (!pairCall) {
-      if (statusEl) {
-        statusEl.textContent = 'QR detectado, pero no corresponde a una sesión de vinculación válida.';
-      }
+    if (trimmed === lastHandledCode && now - lastHandledAt < 2000) {
       return;
     }
 
@@ -6076,32 +6057,25 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     lastHandledAt = now;
     stopQrCamera();
 
+    const pairCall = normalizeScannedPayload(trimmed);
     if (statusEl) {
-      statusEl.textContent = `QR reconocido (${pairCall.sessionId}). Vinculando dispositivos...`;
-    }
-
-    if (pairCall.pin) {
-      const inviteInput = document.getElementById('input-invite-pin') as HTMLInputElement | null;
-      if (inviteInput) {
-        inviteInput.value = pairCall.pin;
-        inviteInput.dispatchEvent(new Event('input', { bubbles: true }));
-      }
+      statusEl.textContent = `QR detectado (${pairCall.sessionId}). Ejecutando llamado de vinculación...`;
     }
 
     try {
-      const summaryMsg = await executeDeviceLinking(pairCall, statusEl);
+      const msg = await runLinkCall(pairCall, statusEl);
       if (statusEl) {
-        statusEl.textContent = summaryMsg;
+        statusEl.textContent = msg;
       }
       if (modal) {
         window.setTimeout(() => {
           modal.classList.remove('is-open');
           modal.style.display = 'none';
-        }, 1400);
+        }, 1200);
       }
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = `Error al vincular: ${(err as Error).message}`;
+        statusEl.textContent = `Error en llamado de vinculación: ${(err as Error).message}`;
       }
     } finally {
       scanHandlingInFlight = false;
@@ -6112,13 +6086,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const video = modal.querySelector('#pin-qr-video') as HTMLVideoElement | null;
     if (!video || !navigator.mediaDevices?.getUserMedia) {
       if (statusEl) {
-        statusEl.textContent = 'Cámara no disponible en este navegador. Pega el código QR abajo.';
+        statusEl.textContent = 'Cámara no disponible. Pega o introduce el código QR para ejecutar el llamado.';
       }
       return;
     }
 
     if (statusEl) {
-      statusEl.textContent = 'Abriendo cámara para escanear automáticamente...';
+      statusEl.textContent = 'Activando cámara...';
     }
 
     try {
@@ -6132,7 +6106,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
 
       const DetectorCtor = (window as unknown as {
         BarcodeDetector?: new (opts: { formats: string[] }) => {
-          detect: (src: HTMLVideoElement | HTMLCanvasElement) => Promise<Array<{ rawValue?: string }>>;
+          detect: (src: HTMLVideoElement | HTMLCanvasElement | ImageBitmap) => Promise<Array<{ rawValue?: string }>>;
         };
       }).BarcodeDetector;
 
@@ -6145,11 +6119,14 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       }).jsQR;
 
       const detector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null;
-      const scratchCanvas = document.createElement('canvas');
-      const scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
+      const frameCanvas = document.createElement('canvas');
+      const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
+      let frameCount = 0;
 
       if (statusEl) {
-        statusEl.textContent = 'Cámara activa: enfoca el código QR de la PC para vincular.';
+        statusEl.textContent = detector || jsQrFn
+          ? 'Escáner activo: apunta al QR para disparar el llamado automáticamente.'
+          : 'Cámara activa (sin decodificador QR nativo en este navegador): pega el código QR abajo.';
       }
 
       const detectTick = async () => {
@@ -6157,21 +6134,31 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           return;
         }
 
+        frameCount++;
         try {
           if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
+            const targetW = Math.min(640, video.videoWidth);
+            const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
+            frameCanvas.width = targetW;
+            frameCanvas.height = targetH;
+
+            if (frameCtx) {
+              frameCtx.drawImage(video, 0, 0, targetW, targetH);
+            }
+
             if (detector) {
-              const results = await detector.detect(video);
+              const sourceEl = frameCanvas.width > 0 ? frameCanvas : video;
+              const results = await detector.detect(sourceEl);
               const hit = results.find((r) => typeof r.rawValue === 'string' && r.rawValue.trim().length > 0);
               if (hit?.rawValue) {
                 await handleAutomaticQrRecognition(hit.rawValue, statusEl, modal);
                 return;
               }
-            } else if (jsQrFn && scratchCtx) {
-              scratchCanvas.width = video.videoWidth;
-              scratchCanvas.height = video.videoHeight;
-              scratchCtx.drawImage(video, 0, 0, scratchCanvas.width, scratchCanvas.height);
-              const frame = scratchCtx.getImageData(0, 0, scratchCanvas.width, scratchCanvas.height);
-              const decoded = jsQrFn(frame.data, frame.width, frame.height);
+            }
+
+            if (jsQrFn && frameCtx) {
+              const img = frameCtx.getImageData(0, 0, targetW, targetH);
+              const decoded = jsQrFn(img.data, img.width, img.height);
               if (decoded?.data) {
                 await handleAutomaticQrRecognition(decoded.data, statusEl, modal);
                 return;
@@ -6185,12 +6172,13 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         });
       };
 
+      void frameCount;
       activeScanRaf = window.requestAnimationFrame(() => {
         void detectTick();
       });
     } catch {
       if (statusEl) {
-        statusEl.textContent = 'Permite la cámara para escanear o pega el código QR abajo.';
+        statusEl.textContent = 'Permite el acceso a la cámara o pega el código QR abajo.';
       }
     }
   };
@@ -6218,8 +6206,8 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
           </div>
           <div id="pin-qr-view-scan" class="pin-qr-box" style="display:none;">
             <video id="pin-qr-video" class="pin-qr-video" playsinline muted></video>
-            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega aquí el QR de vinculación si lo copiaste..." />
-            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Vincular ahora</button>
+            <input type="text" id="pin-qr-manual-input" class="pin-qr-payload" placeholder="Pega aquí el QR si lo copiaste..." />
+            <button type="button" class="pin-qr-tab-btn is-active" id="pin-qr-apply-manual-btn">Ejecutar llamado</button>
           </div>
           <div id="pin-qr-status" class="pin-qr-status"></div>
         </div>
@@ -6249,16 +6237,16 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
         try {
           await navigator.clipboard?.writeText(txt);
-          if (st) st.textContent = 'Código de llamado de vinculación copiado.';
+          if (st) st.textContent = 'Código de llamado copiado.';
         } catch {
-          if (st) st.textContent = 'Copia el código de vinculación mostrado arriba.';
+          if (st) st.textContent = 'Copia el código mostrado arriba.';
         }
       });
 
       const manualInput = modal.querySelector('#pin-qr-manual-input') as HTMLInputElement | null;
       manualInput?.addEventListener('input', () => {
         const st = modal!.querySelector('#pin-qr-status') as HTMLElement | null;
-        if (parsePairPayload(manualInput.value || '')) {
+        if ((manualInput.value || '').trim().length >= 4) {
           void handleAutomaticQrRecognition(manualInput.value, st, modal);
         }
       });
@@ -6284,7 +6272,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     const statusEl = modal.querySelector('#pin-qr-status') as HTMLElement | null;
 
     if (titleEl) {
-      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Detección automática)' : 'Vincular Móvil ↔ PC');
+      titleEl.textContent = customTitle || (mode === 'scan' ? 'Vincular PC (Escáner QR)' : 'Vincular Móvil ↔ PC');
     }
 
     modal.style.display = 'flex';
@@ -6306,9 +6294,7 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     if (payloadEl) payloadEl.textContent = serialized;
     if (canvas) drawCanvasQr(canvas, serialized);
     if (statusEl) {
-      statusEl.textContent = linkCall.pin
-        ? `Llamado de vinculación para PIN ${linkCall.pin} (${linkCall.sessionId}). Escanéalo desde el móvil.`
-        : `Llamado de vinculación (${linkCall.sessionId}). Escanéalo desde el móvil.`;
+      statusEl.textContent = `Llamado de vinculación Móvil ↔ PC (${linkCall.sessionId})${linkCall.pin ? ` · PIN ${linkCall.pin}` : ''}.`;
     }
   };
 
