@@ -793,7 +793,12 @@ async function renderDevicesList(): Promise<DevicesListResponse | null> {
   try {
     const info = await api.listDevices(vault);
     devicesList.innerHTML = '';
-    for (const d of info.devices) {
+    const connectedDevices = info.devices.filter((d) => d.status === 'active' && d.online);
+    if (connectedDevices.length === 0) {
+      devicesList.innerHTML = '<li class="muted-small">No hay dispositivos conectados en este momento.</li>';
+      return info;
+    }
+    for (const d of connectedDevices) {
       const li = document.createElement('li');
       li.className = 'list-card';
 
