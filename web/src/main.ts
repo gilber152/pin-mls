@@ -6174,3 +6174,369 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     }
   }, true);
 })();
+
+/* === MR GIL MNEMONIC 6-DIGIT PIN VAULT (AES-GCM + INDEXEDDB) === */
+(() => {
+  const DB_NAME = 'pin_mls_mnemonic_lock_db';
+  const STORE_NAME = 'secrets';
+  const RECORD_KEY = 'mnemonic_v1';
+  const PBKDF2_ITERATIONS = 210000;
+
+  interface EncryptedMnemonicRecord {
+    v: 1;
+    saltB64: string;
+    ivB64: string;
+    ctB64: string;
+    updatedAt: number;
+  }
+
+  const toB64 = (bytes: Uint8Array): string => {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  };
+
+  const fromB64 = (b64: string): Uint8Array => {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+
+  const openLockDb = (): Promise<IDBDatabase> =>
+    new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('No se pudo abrir IndexedDB'));
+    });
+
+  const idbGet = async (): Promise<EncryptedMnemonicRecord | null> => {
+    const db = await openLockDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
+      req.onsuccess = () => resolve((req.result as EncryptedMnemonicRecord | undefined) ?? null);
+      req.onerror = () => reject(req.error ?? new Error('Error leyendo IndexedDB'));
+      tx.oncomplete = () => db.close();
+    });
+  };
+
+  const idbPut = async (record: EncryptedMnemonicRecord): Promise<void> => {
+    const db = await openLockDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record, RECORD_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error('Error guardando en IndexedDB'));
+      };
+    });
+  };
+
+  const idbDelete = async (): Promise<void> => {
+    const db = await openLockDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(RECORD_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error('Error eliminando de IndexedDB'));
+      };
+    });
+  };
+
+  const deriveAesKey = async (pin6: string, salt: Uint8Array): Promise<CryptoKey> => {
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(pin6),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: salt as BufferSource,
+        iterations: PBKDF2_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  };
+
+  const encryptAndSaveMnemonic = async (phrase: string, pin6: string): Promise<void> => {
+    const cleanPhrase = phrase.trim().replace(/s+/g, ' ');
+    if (cleanPhrase.split(' ').length !== 12) {
+      throw new Error('Debes ingresar exactamente 12 palabras.');
+    }
+    if (!/^d{6}$/.test(pin6)) {
+      throw new Error('El PIN debe tener exactamente 6 dígitos numéricos.');
+    }
+
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveAesKey(pin6, salt);
+    const ctBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      new TextEncoder().encode(cleanPhrase)
+    );
+
+    await idbPut({
+      v: 1,
+      saltB64: toB64(salt),
+      ivB64: toB64(iv),
+      ctB64: toB64(new Uint8Array(ctBuf)),
+      updatedAt: Date.now(),
+    });
+  };
+
+  const decryptSavedMnemonic = async (pin6: string): Promise<string> => {
+    if (!/^d{6}$/.test(pin6)) {
+      throw new Error('Ingresa un PIN de 6 dígitos.');
+    }
+    const rec = await idbGet();
+    if (!rec) {
+      throw new Error('No hay una frase protegida guardada.');
+    }
+    const salt = fromB64(rec.saltB64);
+    const iv = fromB64(rec.ivB64);
+    const ct = fromB64(rec.ctB64);
+    const key = await deriveAesKey(pin6, salt);
+
+    try {
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        ct as BufferSource
+      );
+      return new TextDecoder().decode(plainBuf);
+    } catch {
+      throw new Error('PIN incorrecto.');
+    }
+  };
+
+  const openPinPromptModal = (opts: {
+    title: string;
+    subtitle: string;
+    confirmPin?: boolean;
+    onSubmit: (pin6: string) => Promise<void>;
+  }): void => {
+    document.getElementById('pin-6digit-modal')?.remove();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'pin-6digit-modal';
+    backdrop.style.cssText =
+      'position:fixed;inset:0;z-index:1000000;background:rgba(2,6,23,0.78);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+    backdrop.innerHTML = `
+      <div style="width:100%;max-width:340px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:18px;box-shadow:0 18px 40px rgba(0,0,0,0.55);font-family:system-ui,-apple-system,sans-serif;">
+        <h3 style="margin:0 0 6px;font-size:16px;">${opts.title}</h3>
+        <p style="margin:0 0 12px;font-size:13px;color:#94a3b8;line-height:1.4;">${opts.subtitle}</p>
+        <input id="pin-6d-input-1" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de 6 dígitos"
+          style="width:100%;box-sizing:border-box;padding:11px 12px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:18px;letter-spacing:6px;text-align:center;" />
+        ${
+          opts.confirmPin
+            ? `<input id="pin-6d-input-2" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Confirmar PIN"
+                style="width:100%;box-sizing:border-box;margin-top:8px;padding:11px 12px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:18px;letter-spacing:6px;text-align:center;" />`
+            : ''
+        }
+        <p id="pin-6d-error" style="min-height:18px;margin:8px 0 0;font-size:12px;color:#f87171;"></p>
+        <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end;">
+          <button id="pin-6d-cancel" type="button" style="padding:9px 14px;border-radius:10px;border:1px solid #475569;background:transparent;color:#cbd5e1;cursor:pointer;">Cancelar</button>
+          <button id="pin-6d-ok" type="button" style="padding:9px 16px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">Confirmar</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(backdrop);
+
+    const inp1 = backdrop.querySelector('#pin-6d-input-1') as HTMLInputElement;
+    const inp2 = backdrop.querySelector('#pin-6d-input-2') as HTMLInputElement | null;
+    const errEl = backdrop.querySelector('#pin-6d-error') as HTMLParagraphElement;
+    const okBtn = backdrop.querySelector('#pin-6d-ok') as HTMLButtonElement;
+    const cancelBtn = backdrop.querySelector('#pin-6d-cancel') as HTMLButtonElement;
+
+    const sanitizeDigits = (el: HTMLInputElement) => {
+      el.value = el.value.replace(/D/g, '').slice(0, 6);
+    };
+    inp1.addEventListener('input', () => sanitizeDigits(inp1));
+    inp2?.addEventListener('input', () => sanitizeDigits(inp2));
+
+    const close = () => backdrop.remove();
+    cancelBtn.addEventListener('click', close);
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) close();
+    });
+
+    const submit = async () => {
+      const p1 = inp1.value.trim();
+      if (!/^d{6}$/.test(p1)) {
+        errEl.textContent = 'El PIN debe tener 6 dígitos.';
+        inp1.focus();
+        return;
+      }
+      if (opts.confirmPin && inp2 && p1 !== inp2.value.trim()) {
+        errEl.textContent = 'Los PIN no coinciden.';
+        inp2.focus();
+        return;
+      }
+
+      okBtn.disabled = true;
+      errEl.textContent = 'Procesando...';
+      try {
+        await opts.onSubmit(p1);
+        close();
+      } catch (e) {
+        errEl.textContent = (e as Error).message || 'Error verificando PIN.';
+        okBtn.disabled = false;
+        inp1.select();
+      }
+    };
+
+    okBtn.addEventListener('click', () => { void submit(); });
+    inp1.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        if (inp2) inp2.focus();
+        else void submit();
+      }
+    });
+    inp2?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') void submit();
+    });
+
+    window.setTimeout(() => inp1.focus(), 40);
+  };
+
+  const renderDevicesPinBar = async () => {
+    const mnemonicEl = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+    if (!mnemonicEl || !mnemonicEl.parentElement) return;
+
+    let bar = document.getElementById('pin-mnemonic-lock-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'pin-mnemonic-lock-bar';
+      bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px;';
+      mnemonicEl.parentElement.insertBefore(bar, mnemonicEl.nextSibling);
+    }
+
+    const hasSaved = Boolean(await idbGet());
+    bar.innerHTML = '';
+
+    if (!hasSaved) {
+      const btnSave = document.createElement('button');
+      btnSave.type = 'button';
+      btnSave.className = 'btn-secondary btn-sm';
+      btnSave.textContent = '🔒 Guardar 12 palabras con PIN de 6 dígitos';
+      btnSave.addEventListener('click', () => {
+        const phrase = (mnemonicEl.value || '').trim().replace(/s+/g, ' ');
+        if (phrase.split(' ').length !== 12) {
+          const st = document.getElementById('devices-status');
+          if (st) st.textContent = 'Escribe primero tus 12 palabras arriba para cifrarlas con PIN.';
+          mnemonicEl.focus();
+          return;
+        }
+        openPinPromptModal({
+          title: 'Crear PIN de 6 dígitos',
+          subtitle: 'Tus 12 palabras se cifrarán con AES-GCM en este navegador.',
+          confirmPin: true,
+          onSubmit: async (pin6) => {
+            await encryptAndSaveMnemonic(phrase, pin6);
+            const st = document.getElementById('devices-status');
+            if (st) st.textContent = '12 palabras cifradas y guardadas con PIN de 6 dígitos.';
+            await renderDevicesPinBar();
+          },
+        });
+      });
+      bar.appendChild(btnSave);
+    } else {
+      const btnUnlock = document.createElement('button');
+      btnUnlock.type = 'button';
+      btnUnlock.className = 'btn-secondary btn-sm';
+      btnUnlock.textContent = '🔓 Desbloquear 12 palabras con PIN';
+      btnUnlock.addEventListener('click', () => {
+        openPinPromptModal({
+          title: 'Desbloquear con PIN',
+          subtitle: 'Ingresa tu PIN de 6 dígitos para cargar las 12 palabras.',
+          onSubmit: async (pin6) => {
+            const phrase = await decryptSavedMnemonic(pin6);
+            mnemonicEl.value = phrase;
+            mnemonicEl.dispatchEvent(new Event('input', { bubbles: true }));
+          },
+        });
+      });
+
+      const btnDelete = document.createElement('button');
+      btnDelete.type = 'button';
+      btnDelete.className = 'btn-ghost btn-sm';
+      btnDelete.textContent = '🗑️ Borrar PIN';
+      btnDelete.addEventListener('click', async () => {
+        await idbDelete();
+        const st = document.getElementById('devices-status');
+        if (st) st.textContent = 'PIN eliminado de IndexedDB.';
+        await renderDevicesPinBar();
+      });
+
+      bar.appendChild(btnUnlock);
+      bar.appendChild(btnDelete);
+    }
+  };
+
+  // Refrescar la barra cada vez que se abra el modal de dispositivos
+  document.getElementById('btn-open-devices')?.addEventListener('click', () => {
+    window.setTimeout(() => { void renderDevicesPinBar(); }, 60);
+  });
+
+  const promptUnlockAndAuthorize = async (uri: string): Promise<void> => {
+    await renderDevicesPinBar();
+    openPinPromptModal({
+      title: 'Autorizar PC con PIN',
+      subtitle: 'QR LinkQr reconocido. Ingresa tu PIN de 6 dígitos para firmar y vincular.',
+      onSubmit: async (pin6) => {
+        const phrase = await decryptSavedMnemonic(pin6);
+        const mnemonicEl = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+        const uriEl = document.getElementById('input-link-qr-uri') as HTMLTextAreaElement | null;
+        const authBtn = document.getElementById('btn-authorize-link') as HTMLButtonElement | null;
+
+        if (uriEl) {
+          uriEl.value = uri;
+          uriEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (mnemonicEl) {
+          mnemonicEl.value = phrase;
+          mnemonicEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (authBtn && !authBtn.disabled) {
+          authBtn.click();
+        }
+      },
+    });
+  };
+
+  (window as unknown as {
+    __pinMnemonicLock?: {
+      hasSaved: () => Promise<boolean>;
+      promptUnlockAndAuthorize: (uri: string) => Promise<void>;
+    };
+  }).__pinMnemonicLock = {
+    hasSaved: async () => Boolean(await idbGet()),
+    promptUnlockAndAuthorize,
+  };
+})();
