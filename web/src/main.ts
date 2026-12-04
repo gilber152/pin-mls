@@ -5855,37 +5855,55 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
       modal.style.display = 'none';
     }
 
-    const openDevicesBtn = document.getElementById('btn-open-devices') as HTMLButtonElement | null;
-    if (openDevicesBtn) {
-      openDevicesBtn.click();
-    } else {
-      const dlg = document.getElementById('devices-dialog') as HTMLDialogElement | null;
-      if (dlg && !dlg.open) dlg.showModal();
-    }
+    const autoVault = (window as unknown as {
+      __pinAutoLinkVault?: {
+        hasSaved: () => Promise<boolean>;
+        confirmAndAuthorize: (targetUri: string) => Promise<void>;
+      };
+    }).__pinAutoLinkVault;
 
-    window.setTimeout(() => {
-      const uriInput = document.getElementById('input-link-qr-uri') as HTMLTextAreaElement | null;
-      const mnemonicInput = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
-      const authBtn = document.getElementById('btn-authorize-link') as HTMLButtonElement | null;
-
-      if (uriInput) {
-        uriInput.value = uri;
-        uriInput.dispatchEvent(new Event('input', { bubbles: true }));
+    void (async () => {
+      try {
+        if (autoVault && (await autoVault.hasSaved())) {
+          await autoVault.confirmAndAuthorize(uri);
+          return;
+        }
+      } catch {
+        // Si falla la lectura automatica, continuar con el flujo asistido de primera vez
       }
 
-      const words = (mnemonicInput?.value || '').trim().split(/s+/).filter(Boolean);
-      if (words.length === 12 && authBtn && !authBtn.disabled) {
-        showAutoQrNotification('Autorizando PC...', 'QR válido detectado. Iniciando vinculación E2EE...', false);
-        authBtn.click();
+      const openDevicesBtn = document.getElementById('btn-open-devices') as HTMLButtonElement | null;
+      if (openDevicesBtn) {
+        openDevicesBtn.click();
       } else {
-        mnemonicInput?.focus();
-        showAutoQrNotification(
-          'QR de PC reconocido',
-          'Ingresa tus 12 palabras para firmar el certificado y pulsa "Autorizar y vincular".',
-          false
-        );
+        const dlg = document.getElementById('devices-dialog') as HTMLDialogElement | null;
+        if (dlg && !dlg.open) dlg.showModal();
       }
-    }, 150);
+
+      window.setTimeout(() => {
+        const uriInput = document.getElementById('input-link-qr-uri') as HTMLTextAreaElement | null;
+        const mnemonicInput = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+        const authBtn = document.getElementById('btn-authorize-link') as HTMLButtonElement | null;
+
+        if (uriInput) {
+          uriInput.value = uri;
+          uriInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        const words = (mnemonicInput?.value || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length === 12 && authBtn && !authBtn.disabled) {
+          showAutoQrNotification('Autorizando PC...', 'QR v\u00e1lido detectado. Iniciando vinculaci\u00f3n E2EE...', false);
+          authBtn.click();
+        } else {
+          mnemonicInput?.focus();
+          showAutoQrNotification(
+            'Activar vinculaci\u00f3n autom\u00e1tica',
+            'Primera y \u00faltima vez: ingresa tus 12 palabras y pulsa "Autorizar y vincular". Quedar\u00e1n selladas en este equipo para futuros QR.',
+            false
+          );
+        }
+      }, 150);
+    })();
   };
 
   const onQrReadSuccess = (rawCode: string, statusEl: HTMLElement | null, modal?: HTMLElement | null) => {
@@ -6537,3 +6555,304 @@ window.addEventListener('pin:edit-message', (ev: Event) => {
     promptUnlockAndAuthorize,
   };
 })();
+
+/* === PIN_AUTO_LINK_VAULT_START === */
+(() => {
+  const DB_NAME = 'pin_mls_autolink_key_db';
+  const DB_VERSION = 1;
+  const KEY_STORE = 'keys';
+  const BLOB_STORE = 'blobs';
+
+  const normalize12Words = (rawText: string): string | null => {
+    const words = rawText.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length === 12 ? words.join(' ') : null;
+  };
+
+  const openDb = (): Promise<IDBDatabase> =>
+    new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(KEY_STORE)) db.createObjectStore(KEY_STORE);
+        if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('No se pudo abrir IndexedDB'));
+    });
+
+  const idbRead = async <T>(storeName: string, key: string): Promise<T | null> => {
+    const db = await openDb();
+    try {
+      return await new Promise<T | null>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  const idbWrite = async (storeName: string, key: string, value: unknown): Promise<void> => {
+    const db = await openDb();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  const clearAutoLinkVault = async (): Promise<void> => {
+    try {
+      const db = await openDb();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction([KEY_STORE, BLOB_STORE], 'readwrite');
+          tx.objectStore(KEY_STORE).clear();
+          tx.objectStore(BLOB_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    } catch {
+      // Ignorar si la base no existia
+    }
+  };
+
+  const getOrCreateMasterKey = async (): Promise<CryptoKey> => {
+    const existing = await idbRead<CryptoKey>(KEY_STORE, 'master');
+    if (existing) return existing;
+    const key = await crypto.subtle.generateKey(
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+    await idbWrite(KEY_STORE, 'master', key);
+    return key;
+  };
+
+  const savePhrase = async (rawPhrase: string): Promise<boolean> => {
+    const clean = normalize12Words(rawPhrase);
+    if (!clean || !crypto?.subtle) return false;
+    const key = await getOrCreateMasterKey();
+    const iv = new Uint8Array(new ArrayBuffer(12));
+    crypto.getRandomValues(iv);
+    const plainBytes = new Uint8Array(new TextEncoder().encode(clean));
+    const ctBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+    await idbWrite(BLOB_STORE, 'mnemonic', {
+      iv: Array.from(iv),
+      ct: Array.from(new Uint8Array(ctBuffer)),
+      updatedAt: Date.now(),
+    });
+    return true;
+  };
+
+  const loadPhrase = async (): Promise<string | null> => {
+    if (!crypto?.subtle) return null;
+    const key = await idbRead<CryptoKey>(KEY_STORE, 'master');
+    const blob = await idbRead<{ iv: number[]; ct: number[] }>(BLOB_STORE, 'mnemonic');
+    if (!key || !blob || !Array.isArray(blob.iv) || !Array.isArray(blob.ct)) return null;
+    try {
+      const iv = new Uint8Array(new ArrayBuffer(blob.iv.length));
+      iv.set(blob.iv);
+      const ct = new Uint8Array(new ArrayBuffer(blob.ct.length));
+      ct.set(blob.ct);
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+      return normalize12Words(new TextDecoder().decode(plainBuf));
+    } catch {
+      return null;
+    }
+  };
+
+  const hasSaved = async (): Promise<boolean> => {
+    const phrase = await loadPhrase();
+    return Boolean(phrase);
+  };
+
+  const openOneTapConfirmModal = (onConfirm: () => Promise<void>): void => {
+    document.getElementById('pin-autolink-confirm-dialog')?.remove();
+    const dlg = document.createElement('dialog');
+    dlg.id = 'pin-autolink-confirm-dialog';
+    dlg.style.cssText =
+      'padding:0;border:0;background:transparent;max-width:360px;width:calc(100% - 32px);overflow:visible;';
+
+    dlg.innerHTML = `
+      <div style="width:100%;box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:18px;box-shadow:0 18px 40px rgba(0,0,0,0.65);font-family:system-ui,-apple-system,sans-serif;">
+        <h3 style="margin:0 0 8px;font-size:16px;">\u00bfVincular esta PC?</h3>
+        <p style="margin:0 0 14px;font-size:13px;color:#cbd5e1;line-height:1.45;">
+          C\u00f3digo QR LinkQr v\u00e1lido detectado. Pulsa confirmar para autorizar este dispositivo sin escribir tus 12 palabras.
+        </p>
+        <p id="pin-autolink-err" style="min-height:16px;margin:0 0 10px;font-size:12px;color:#f87171;"></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button id="pin-autolink-cancel" type="button" style="padding:9px 14px;border-radius:10px;border:1px solid #475569;background:transparent;color:#cbd5e1;cursor:pointer;">Cancelar</button>
+          <button id="pin-autolink-ok" type="button" style="padding:9px 16px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">Autorizar PC ahora</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(dlg);
+    if (typeof dlg.showModal === 'function') {
+      dlg.showModal();
+    } else {
+      dlg.setAttribute('open', 'true');
+    }
+
+    const closeModal = () => {
+      try {
+        if (dlg.open) dlg.close();
+      } catch {
+        // noop
+      }
+      dlg.remove();
+    };
+
+    const btnCancel = dlg.querySelector('#pin-autolink-cancel') as HTMLButtonElement | null;
+    const btnOk = dlg.querySelector('#pin-autolink-ok') as HTMLButtonElement | null;
+    const errEl = dlg.querySelector('#pin-autolink-err') as HTMLParagraphElement | null;
+
+    btnCancel?.addEventListener('click', closeModal);
+    dlg.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+      closeModal();
+    });
+
+    btnOk?.addEventListener('click', () => {
+      if (!btnOk || btnOk.disabled) return;
+      btnOk.disabled = true;
+      btnOk.textContent = 'Autorizando...';
+      if (errEl) errEl.textContent = '';
+      void (async () => {
+        try {
+          closeModal();
+          await onConfirm();
+        } catch (err) {
+          if (errEl) errEl.textContent = (err as Error).message || 'No se pudo autorizar.';
+          btnOk.disabled = false;
+          btnOk.textContent = 'Autorizar PC ahora';
+        }
+      })();
+    });
+  };
+
+  const confirmAndAuthorize = async (uri: string): Promise<void> => {
+    openOneTapConfirmModal(async () => {
+      const phrase = await loadPhrase();
+      if (!phrase) {
+        throw new Error('No hay clave sellada disponible.');
+      }
+
+      const openDevicesBtn = document.getElementById('btn-open-devices') as HTMLButtonElement | null;
+      if (openDevicesBtn) {
+        openDevicesBtn.click();
+      } else {
+        const dlg = document.getElementById('devices-dialog') as HTMLDialogElement | null;
+        if (dlg && !dlg.open) dlg.showModal();
+      }
+
+      window.setTimeout(() => {
+        const uriEl = document.getElementById('input-link-qr-uri') as HTMLTextAreaElement | null;
+        const mnemonicEl = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+        const authBtn = document.getElementById('btn-authorize-link') as HTMLButtonElement | null;
+
+        if (uriEl) {
+          uriEl.value = uri;
+          uriEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (mnemonicEl) {
+          mnemonicEl.value = phrase;
+          mnemonicEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (authBtn && !authBtn.disabled) {
+          authBtn.click();
+        }
+
+        // Limpiar el campo del DOM tras iniciar la firma para no dejar las 12 palabras visibles
+        window.setTimeout(() => {
+          if (mnemonicEl && mnemonicEl.value === phrase) {
+            mnemonicEl.value = '';
+            mnemonicEl.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }, 250);
+      }, 150);
+    });
+  };
+
+  // Auto-sellado al crear cuenta nueva (banner #mnemonic-words-text)
+  const tryCaptureBannerMnemonic = () => {
+    const el = document.getElementById('mnemonic-words-text');
+    const txt = el?.textContent || '';
+    if (normalize12Words(txt)) {
+      void savePhrase(txt);
+    }
+  };
+
+  const bannerTarget = document.getElementById('mnemonic-words-text');
+  if (bannerTarget) {
+    tryCaptureBannerMnemonic();
+    const obs = new MutationObserver(() => tryCaptureBannerMnemonic());
+    obs.observe(bannerTarget, { childList: true, characterData: true, subtree: true });
+  }
+
+  // Auto-sellado al autorizar manualmente por primera vez o restaurar cuenta; limpieza al salir/borrar
+  document.addEventListener(
+    'click',
+    (ev) => {
+      const target = ev.target instanceof HTMLElement ? ev.target : null;
+      if (!target) return;
+
+      if (target.closest('#btn-logout-session, #btn-wipe-vault')) {
+        void clearAutoLinkVault();
+        return;
+      }
+
+      if (target.closest('#btn-authorize-link')) {
+        const mnemonicEl = document.getElementById('devices-mnemonic') as HTMLTextAreaElement | null;
+        if (mnemonicEl && normalize12Words(mnemonicEl.value)) {
+          void savePhrase(mnemonicEl.value);
+        }
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'submit',
+    (ev) => {
+      const form = ev.target instanceof HTMLFormElement ? ev.target : null;
+      if (!form) return;
+      const fields = form.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type="text"]');
+      for (const f of fields) {
+        if (normalize12Words(f.value)) {
+          void savePhrase(f.value);
+          break;
+        }
+      }
+    },
+    true
+  );
+
+  (window as unknown as {
+    __pinAutoLinkVault?: {
+      hasSaved: () => Promise<boolean>;
+      savePhrase: (raw: string) => Promise<boolean>;
+      loadPhrase: () => Promise<string | null>;
+      clear: () => Promise<void>;
+      confirmAndAuthorize: (uri: string) => Promise<void>;
+    };
+  }).__pinAutoLinkVault = {
+    hasSaved,
+    savePhrase,
+    loadPhrase,
+    clear: clearAutoLinkVault,
+    confirmAndAuthorize,
+  };
+})();
+/* === PIN_AUTO_LINK_VAULT_END === */
